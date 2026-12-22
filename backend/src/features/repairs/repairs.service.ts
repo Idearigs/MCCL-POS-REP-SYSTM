@@ -1108,6 +1108,7 @@ export class RepairsService {
       customerName: repair.customers
         ? `${repair.customers.firstName} ${repair.customers.lastName}`
         : 'Unknown',
+      customerPhone: repair.customers?.phone || null,
       status: repair.status,
       priority: repair.priority,
       itemDescription: repair.itemDescription,

@@ -419,6 +419,12 @@ describe('RepairsService', () => {
       expect(result).toHaveProperty('customerName', 'John Doe');
     });
 
+    it("includes the customer's phone for the repairs table", async () => {
+      mockRepairsRepository.findFirst.mockResolvedValue(mockRepair);
+      const result = await service.findOne('repair-001', 'tenant-001');
+      expect((result as any).customerPhone).toBe('+44 7700 900000');
+    });
+
     it('should throw NotFoundException when repair not found', async () => {
       mockRepairsRepository.findFirst.mockResolvedValue(null);
 
