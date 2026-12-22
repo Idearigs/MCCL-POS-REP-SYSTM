@@ -97,6 +97,8 @@ export interface RepairFilters {
   search?: string;
   customerId?: string;
   status?: string;
+  /** Several statuses, comma separated (e.g. "RECEIVED,QUOTED"). */
+  statuses?: string;
   priority?: string;
   repairType?: string;
   assignedTo?: string;

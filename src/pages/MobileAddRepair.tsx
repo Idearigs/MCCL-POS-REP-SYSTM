@@ -81,6 +81,14 @@ export default function MobileAddRepair() {
       const val = e.target.value;
       setForm(f => ({ ...f, [field]: val }));
       if (field === 'customerSearch') {
+        // Typing a different name drops the picked customer, so the repair
+        // can't be booked against whoever was selected before.
+        if (selectedCustomer && val !== `${selectedCustomer.firstName} ${selectedCustomer.lastName}`) {
+          setSelectedCustomer(null);
+          setForm(f => ({ ...f, customerName: val, phone: '', email: '' }));
+        } else if (!selectedCustomer) {
+          setForm(f => ({ ...f, customerName: val }));
+        }
         if (val.trim().length > 0) {
           const q = val.toLowerCase();
           setCustomerResults(
@@ -161,6 +169,9 @@ export default function MobileAddRepair() {
           marketingPhone: false,
         });
         customerId = newCustomer.id;
+        // The customer stays filled in for the next repair; remember them so a
+        // second repair reuses this record instead of creating a duplicate.
+        setSelectedCustomer(newCustomer as Customer);
       }
 
       const newRepair = await repairService.createRepair({

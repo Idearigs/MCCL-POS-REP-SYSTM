@@ -534,6 +534,220 @@ describe('RepairsService', () => {
   });
 
   // ────────────────────────────────────────────────────────────────────────────
+  // Regression: notes, dates, filters and access
+  // ────────────────────────────────────────────────────────────────────────────
+
+  describe('update() — notes and dates', () => {
+    beforeEach(() => {
+      mockPrismaService.$transaction.mockImplementation(
+        (cb: (tx: unknown) => unknown) => cb(mockPrismaService),
+      );
+      mockPrismaService.repair_status_history.create.mockResolvedValue({});
+    });
+
+    const updateData = () =>
+      mockPrismaService.repairs.update.mock.calls[0][0].data;
+
+    it('saves the note the web form sends as `notes` with the status change', async () => {
+      mockPrismaService.repairs.findFirst.mockResolvedValue(mockRepair);
+      mockPrismaService.repairs.update.mockResolvedValue(mockRepair);
+
+      await service.update(
+        'repair-001',
+        { status: RepairStatus.QUOTED, notes: 'Quoted £80 by phone' } as any,
+        'tenant-001',
+        'user-001',
+      );
+
+      expect(
+        mockPrismaService.repair_status_history.create,
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ notes: 'Quoted £80 by phone' }),
+        }),
+      );
+    });
+
+    it('keeps the original completed date when a completed repair is saved again', async () => {
+      const completedDate = new Date('2026-03-05T10:00:00Z');
+      mockPrismaService.repairs.findFirst.mockResolvedValue({
+        ...mockRepair,
+        status: 'COMPLETED',
+        completedDate,
+      });
+      mockPrismaService.repairs.update.mockResolvedValue(mockRepair);
+
+      await service.update(
+        'repair-001',
+        { status: RepairStatus.COMPLETED, estimatedCost: 90 } as any,
+        'tenant-001',
+        'user-001',
+      );
+
+      expect(updateData().completedDate).toBe(completedDate);
+      expect(
+        mockPrismaService.repair_status_history.create,
+      ).not.toHaveBeenCalled();
+    });
+
+    it('stamps the completed date when the status moves to COMPLETED', async () => {
+      mockPrismaService.repairs.findFirst.mockResolvedValue(mockRepair);
+      mockPrismaService.repairs.update.mockResolvedValue(mockRepair);
+
+      await service.update(
+        'repair-001',
+        { status: RepairStatus.COMPLETED } as any,
+        'tenant-001',
+        'user-001',
+      );
+
+      expect(updateData().completedDate).toBeInstanceOf(Date);
+    });
+
+    it('clears a note when an empty string is sent', async () => {
+      mockPrismaService.repairs.findFirst.mockResolvedValue({
+        ...mockRepair,
+        customerNotes: 'Call before 5pm',
+        internalNotes: 'Old note',
+      });
+      mockPrismaService.repairs.update.mockResolvedValue(mockRepair);
+
+      await service.update(
+        'repair-001',
+        { customerInstructions: '', internalNotes: '' } as any,
+        'tenant-001',
+        'user-001',
+      );
+
+      expect(updateData().customerNotes).toBe('');
+      expect(updateData().internalNotes).toBe('');
+    });
+
+    it('leaves notes alone when they are not sent', async () => {
+      mockPrismaService.repairs.findFirst.mockResolvedValue({
+        ...mockRepair,
+        customerNotes: 'Call before 5pm',
+      });
+      mockPrismaService.repairs.update.mockResolvedValue(mockRepair);
+
+      await service.update(
+        'repair-001',
+        { priority: RepairPriority.HIGH } as any,
+        'tenant-001',
+        'user-001',
+      );
+
+      expect(updateData().customerNotes).toBe('Call before 5pm');
+    });
+  });
+
+  describe('addNote()', () => {
+    it("refuses a repair that is not in the caller's shop", async () => {
+      mockRepairsRepository.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.addNote(
+          'repair-001',
+          { note: 'Hi' },
+          'other-tenant',
+          'user-001',
+        ),
+      ).rejects.toThrow(NotFoundException);
+
+      expect(mockRepairsRepository.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'repair-001', tenantId: 'other-tenant' },
+        }),
+      );
+      expect(mockRepairsRepository.createStatusHistory).not.toHaveBeenCalled();
+    });
+
+    it('records the note against the current status, not as a status change', async () => {
+      mockRepairsRepository.findFirst.mockResolvedValue({
+        ...mockRepair,
+        status: 'IN_PROGRESS',
+      });
+      mockRepairsRepository.createStatusHistory.mockResolvedValue({});
+
+      await service.addNote(
+        'repair-001',
+        { note: '  Stone ordered  ' },
+        'tenant-001',
+        'user-001',
+      );
+
+      expect(mockRepairsRepository.createStatusHistory).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            oldStatus: 'IN_PROGRESS',
+            newStatus: 'IN_PROGRESS',
+            notes: 'Stone ordered',
+          }),
+        }),
+      );
+    });
+
+    it('rejects an empty note', async () => {
+      mockRepairsRepository.findFirst.mockResolvedValue(mockRepair);
+
+      await expect(
+        service.addNote(
+          'repair-001',
+          { note: '   ' },
+          'tenant-001',
+          'user-001',
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('changeStatus() — validation', () => {
+    it('rejects an unknown status before touching the database', async () => {
+      await expect(
+        service.changeStatus(
+          'repair-001',
+          'WAITING_PARTS' as any,
+          '',
+          'tenant-001',
+          'user-001',
+          false,
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(mockPrismaService.$transaction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('findAll() — several statuses', () => {
+    beforeEach(() => {
+      mockRepairsRepository.findMany.mockResolvedValue([]);
+      mockRepairsRepository.count.mockResolvedValue(0);
+    });
+
+    it('filters and counts by every status in the list', async () => {
+      await service.findAll(
+        { statuses: 'RECEIVED, QUOTED,APPROVED' } as any,
+        'tenant-001',
+      );
+
+      const where = {
+        tenantId: 'tenant-001',
+        status: { in: ['RECEIVED', 'QUOTED', 'APPROVED'] },
+      };
+      expect(mockRepairsRepository.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where }),
+      );
+      expect(mockRepairsRepository.count).toHaveBeenCalledWith({ where });
+    });
+
+    it('rejects an unknown status in the list', async () => {
+      await expect(
+        service.findAll({ statuses: 'RECEIVED,NOPE' } as any, 'tenant-001'),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────────────
   // delete()
   // ────────────────────────────────────────────────────────────────────────────
 
