@@ -59,6 +59,8 @@ export default function MobileRepairs() {
   const [filter, setFilter] = useState('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState<{ id: string; message: string } | null>(null);
 
   const load = useCallback(async (opts: { silent?: boolean } = {}) => {
     if (opts.silent) setRefreshing(true);
@@ -67,8 +69,9 @@ export default function MobileRepairs() {
       const res = await repairService.getRepairs(1, 100, {});
       const list = (res as any)?.data ?? (Array.isArray(res) ? res : []);
       setRepairs(list);
-    } catch {
-      // Errors surface via the empty state; keep the screen calm.
+      setLoadError(null);
+    } catch (err: any) {
+      setLoadError(err?.message || 'Check your connection and try again.');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -86,12 +89,14 @@ export default function MobileRepairs() {
 
   const changeStatus = async (id: string, status: string) => {
     setUpdatingId(id);
+    setStatusError(null);
     try {
       await repairService.updateRepair(id, { status } as any);
       setRepairs(prev => prev.map(r => (r.id === id ? { ...r, status } : r)));
       setExpandedId(null);
-    } catch {
-      // ignore — keep prior status on failure
+    } catch (err: any) {
+      // Keep the prior status, and say so — a silent failure looks like success.
+      setStatusError({ id, message: err?.message || 'Status was not changed. Please try again.' });
     } finally {
       setUpdatingId(null);
     }
@@ -174,6 +179,17 @@ export default function MobileRepairs() {
             <Loader2 className="w-7 h-7 animate-spin mb-3" />
             <p className="text-sm">Loading repairs…</p>
           </div>
+        ) : loadError && repairs.length === 0 ? (
+          <div role="alert" className="flex flex-col items-center justify-center py-24 text-center">
+            <p className="text-sm font-semibold text-red-600">Couldn't load repairs</p>
+            <p className="text-xs text-gray-500 mt-1 px-6">{loadError}</p>
+            <button
+              onClick={() => load()}
+              className="mt-4 text-sm font-semibold text-violet-700 px-4 py-2 rounded-full border border-violet-200 bg-white active:bg-violet-50"
+            >
+              Try again
+            </button>
+          </div>
         ) : visible.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24 text-center">
             <div className="w-14 h-14 rounded-full bg-gray-100 flex items-center justify-center mb-3">
@@ -251,6 +267,11 @@ export default function MobileRepairs() {
                         );
                       })}
                     </div>
+                    {statusError?.id === r.id && updatingId !== r.id && (
+                      <p role="alert" className="text-xs font-medium text-red-600 mt-2">
+                        {statusError.message}
+                      </p>
+                    )}
                     {updatingId === r.id && (
                       <p className="flex items-center gap-1.5 text-xs text-violet-600 mt-2">
                         <Loader2 className="w-3.5 h-3.5 animate-spin" /> Updating…

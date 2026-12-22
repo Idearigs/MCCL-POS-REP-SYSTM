@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/use-toast";
+import { safeRedirectPath } from "@/utils/loginRedirect";
 import {
   hasPinDevice,
   getPinDevice,
@@ -69,9 +70,10 @@ const Login = () => {
 
   const redirectTarget = (): string => {
     const urlParams = new URLSearchParams(location.search);
+    const from = location.state?.from;
     return (
-      urlParams.get("redirect") ||
-      location.state?.from?.pathname ||
+      safeRedirectPath(urlParams.get("redirect")) ||
+      safeRedirectPath(from?.pathname ? `${from.pathname}${from.search || ""}` : null) ||
       "/dashboard"
     );
   };

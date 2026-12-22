@@ -2,6 +2,7 @@ import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
 import TenantSuspendedScreen from './TenantSuspendedScreen';
+import { loginUrlFor } from '../../utils/loginRedirect';
 
 interface PrivateRouteProps {
   children: React.ReactNode;
@@ -29,12 +30,20 @@ const PrivateRoute: React.FC<PrivateRouteProps> = ({ children }) => {
   }
 
   if (!auth.isAuthenticated) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    // Carry the destination in the URL too, so it survives a full page load
+    // (e.g. scanning a QR code on a phone that then has to sign in).
+    return (
+      <Navigate
+        to={loginUrlFor(location.pathname + location.search)}
+        state={{ from: location }}
+        replace
+      />
+    );
   }
 
   // Role-based access control for STAFF users
   if (auth.user?.role === 'STAFF') {
-    const allowedPaths = ['/pos', '/sales', '/cash-up', '/shifts', '/repairs', '/customers', '/inventory', '/calendar', '/search'];
+    const allowedPaths = ['/pos', '/sales', '/cash-up', '/shifts', '/repairs', '/customers', '/inventory', '/calendar', '/search', '/mobile'];
     const currentPath = location.pathname;
 
     if (!allowedPaths.some(path => currentPath.startsWith(path))) {

@@ -309,7 +309,8 @@ const RepairDetailModal: React.FC<RepairDetailModalProps> = ({
       // Update repair with new status
       const updatedRepair = await repairService.updateRepair(currentRepair.id, {
         status: selectedStatus,
-        notes: statusUpdateNotes || `Status changed to ${selectedStatus}`,
+        // `statusNotes` is the field the server writes to the status history.
+        statusNotes: statusUpdateNotes.trim() || `Status changed to ${getStatusText(selectedStatus)}`,
       });
 
       console.log('✅ Status update response:', updatedRepair);
@@ -515,9 +516,11 @@ const RepairDetailModal: React.FC<RepairDetailModalProps> = ({
 
     try {
       setAddingNote(true);
-      // TODO: Implement note addition via repair service
+      await repairService.addRepairNote(currentRepair.id, newNote.trim());
       toast.success('Note added successfully');
       setNewNote('');
+      // Reload the repair so the new note shows in the history below.
+      if (onUpdate) await onUpdate(currentRepair.id, null);
     } catch (error: any) {
       toast.error(`Failed to add note: ${error.message}`);
     } finally {
@@ -534,8 +537,9 @@ const RepairDetailModal: React.FC<RepairDetailModalProps> = ({
         rmaId: editRmaId.trim() || null,
         expectedCompletionDate: editExpectedDate || undefined,
         estimatedCost: editEstimatedCost ? parseFloat(editEstimatedCost) : undefined,
-        customerInstructions: editCustomerNotes.trim() || undefined,
-        internalNotes: editInternalNotes.trim() || undefined,
+        // Sent even when empty, so clearing a note actually clears it.
+        customerInstructions: editCustomerNotes.trim(),
+        internalNotes: editInternalNotes.trim(),
       };
 
       await repairService.updateRepair(currentRepair.id, updates);

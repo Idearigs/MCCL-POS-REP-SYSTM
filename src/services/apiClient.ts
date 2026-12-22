@@ -1,6 +1,7 @@
 // API Client Service for MPS Jewelry Backend
 import axios, { AxiosInstance, AxiosResponse, AxiosError, AxiosRequestConfig } from 'axios';
 import { API_CONFIG, ApiError } from '../config/api';
+import { loginUrlFor } from '../utils/loginRedirect';
 
 export interface ApiClientConfig {
   baseURL?: string;
@@ -181,8 +182,14 @@ class ApiClient {
 
   private handleAuthenticationFailure() {
     this.removeTokens();
-    // Redirect to login page
-    window.location.href = '/login';
+    // Already on the login page: a reload here would only wipe the page the
+    // user was trying to reach, so stay put.
+    if (window.location.pathname === '/login') return;
+    // Redirect to login, remembering where the user was headed so they land
+    // there after signing in (not on the dashboard).
+    window.location.href = loginUrlFor(
+      window.location.pathname + window.location.search,
+    );
   }
 
   public setTokens(accessToken: string, refreshToken: string) {
