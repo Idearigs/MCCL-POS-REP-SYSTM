@@ -1,5 +1,5 @@
-import React from 'react';
-import { Trash2 } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ImageOff, Trash2, X } from 'lucide-react';
 import RepairStatusBadge from './RepairStatusBadge';
 
 export interface RepairsTableRow {
@@ -15,6 +15,8 @@ export interface RepairsTableRow {
   technician?: string;
   itemDescription: string;
   phoneNumber?: string;
+  /** The repair's photos; the first one is shown as the thumbnail. */
+  images?: string[];
 }
 
 interface RepairsTableProps {
@@ -49,12 +51,54 @@ export const formatCreated = (iso: string): string => {
 const headCell = 'px-4 py-4 text-left text-[15px] font-semibold text-gray-900 align-middle';
 const cell = 'px-4 py-5 text-[15px] text-gray-800 align-middle';
 
+/** A small photo of the item; click it to see the photo larger. */
+const Thumbnail: React.FC<{ src?: string; label: string; onView: () => void }> = ({ src, label, onView }) => {
+  const [broken, setBroken] = useState(false);
+  if (!src || broken) {
+    return (
+      <div
+        aria-hidden="true"
+        className="flex h-12 w-12 items-center justify-center rounded border border-gray-200 bg-gray-50 text-gray-300"
+      >
+        <ImageOff size={16} />
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      aria-label={`View photo for ${label}`}
+      title="View photo"
+      onClick={event => {
+        event.stopPropagation();
+        onView();
+      }}
+      className="block h-12 w-12 overflow-hidden rounded border border-gray-200 bg-gray-50 hover:ring-2 hover:ring-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+    >
+      <img src={src} alt="" loading="lazy" className="h-full w-full object-cover" onError={() => setBroken(true)} />
+    </button>
+  );
+};
+
 /** The repairs list: one row per repair, click a row to open it. */
-const RepairsTable: React.FC<RepairsTableProps> = ({ rows, getTag, onOpen, onDelete }) => (
+const RepairsTable: React.FC<RepairsTableProps> = ({ rows, getTag, onOpen, onDelete }) => {
+  const [preview, setPreview] = useState<{ src: string; label: string } | null>(null);
+
+  useEffect(() => {
+    if (!preview) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPreview(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [preview]);
+
+  return (
   <div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-x-auto">
-    <table className="w-full border-collapse min-w-[920px]">
+    <table className="w-full border-collapse min-w-[980px]">
       <thead>
         <tr className="border-b-2 border-gray-200">
+          <th className={`${headCell} w-[72px]`}>Photo</th>
           <th className={headCell}>Customer name</th>
           <th className={headCell}>RMA id</th>
           <th className={headCell}>Status</th>
@@ -69,6 +113,8 @@ const RepairsTable: React.FC<RepairsTableProps> = ({ rows, getTag, onOpen, onDel
         {rows.map(row => {
           const tag = row.tagId ? getTag(row.tagId) : undefined;
           const open = () => onOpen(row.id);
+          const label = row.rmaId || row.repairNumber || row.customerName;
+          const photo = row.images?.[0];
           return (
             <tr
               key={row.id}
@@ -79,6 +125,13 @@ const RepairsTable: React.FC<RepairsTableProps> = ({ rows, getTag, onOpen, onDel
               tabIndex={0}
               className="border-b border-gray-200 last:border-b-0 cursor-pointer hover:bg-gray-50 focus:bg-gray-50 focus:outline-none"
             >
+              <td className="px-4 py-3 align-middle">
+                <Thumbnail
+                  src={photo}
+                  label={label}
+                  onView={() => photo && setPreview({ src: photo, label })}
+                />
+              </td>
               <td className={`${cell} max-w-[200px]`}>{row.customerName}</td>
               <td className={`${cell} whitespace-nowrap`}>{row.rmaId || row.repairNumber || ''}</td>
               <td className={cell}>
@@ -115,7 +168,34 @@ const RepairsTable: React.FC<RepairsTableProps> = ({ rows, getTag, onOpen, onDel
         })}
       </tbody>
     </table>
+
+    {preview && (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Photo for ${preview.label}`}
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6"
+        onClick={() => setPreview(null)}
+      >
+        <div className="relative" onClick={event => event.stopPropagation()}>
+          <img
+            src={preview.src}
+            alt={`Photo for ${preview.label}`}
+            className="max-h-[85vh] max-w-[90vw] rounded-lg bg-white shadow-2xl"
+          />
+          <button
+            type="button"
+            aria-label="Close photo"
+            onClick={() => setPreview(null)}
+            className="absolute -right-3 -top-3 flex h-9 w-9 items-center justify-center rounded-full bg-white text-gray-700 shadow-lg hover:bg-gray-100"
+          >
+            <X size={18} />
+          </button>
+        </div>
+      </div>
+    )}
   </div>
-);
+  );
+};
 
 export default RepairsTable;
