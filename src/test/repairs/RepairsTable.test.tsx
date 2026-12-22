@@ -8,6 +8,7 @@ const rows = [
     id: 'r1', customerName: 'Grace Hill', rmaId: 'A-1042', repairNumber: 'REP-IMP-014000',
     backendStatus: 'IN_PROGRESS', tagId: 't1', createdAt: '2026-12-21T19:18:00.000Z',
     technician: 'Rachel', itemDescription: '9ct chain', phoneNumber: '07700 900123',
+    images: ['https://img.example/ring.jpg', 'https://img.example/ring-2.jpg'],
   },
   {
     id: 'r2', customerName: 'Sam Lee', rmaId: null, repairNumber: 'REP-202612-0003',
@@ -27,7 +28,7 @@ describe('RepairsTable', () => {
   it('has the columns staff know, in order', () => {
     setup();
     expect(screen.getAllByRole('columnheader').map(h => h.textContent)).toEqual([
-      'Customer name', 'RMA id', 'Status', 'Created date', 'Technician', 'Product', 'Mobile', 'Actions',
+      'Photo', 'Customer name', 'RMA id', 'Status', 'Created date', 'Technician', 'Product', 'Mobile', 'Actions',
     ]);
   });
 
@@ -63,6 +64,27 @@ describe('RepairsTable', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete repair A-1042' }));
     expect(onDelete).toHaveBeenCalledWith('r1');
     expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('shows a small photo; clicking it opens the photo larger, not the repair', () => {
+    const { onOpen } = setup();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View photo for A-1042' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Photo for A-1042' });
+    expect(within(dialog).getByRole('img')).toHaveAttribute('src', 'https://img.example/ring.jpg');
+    expect(onOpen).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close photo' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('closes the photo with Escape, and has no photo button for a repair without photos', () => {
+    setup();
+    expect(screen.queryByRole('button', { name: /View photo for REP-202612-0003/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View photo for A-1042' }));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('writes the created date as day/month/year with the time', () => {
