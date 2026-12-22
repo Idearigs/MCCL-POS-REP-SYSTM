@@ -17,6 +17,8 @@ export interface Repair {
   repairNumber?: string;
   customerId: string;
   customerName: string;
+  customerPhone?: string | null;
+  createdByName?: string;
   itemDescription: string;
   problemDescription: string;
   repairType?: string;
