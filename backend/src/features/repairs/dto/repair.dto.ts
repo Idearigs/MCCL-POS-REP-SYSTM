@@ -453,6 +453,14 @@ export class RepairQueryDto {
   status?: RepairStatus;
 
   @ApiPropertyOptional({
+    description: 'Filter by several statuses, comma separated',
+    example: 'RECEIVED,QUOTED,APPROVED',
+  })
+  @IsOptional()
+  @IsString()
+  statuses?: string;
+
+  @ApiPropertyOptional({
     description: 'Filter by priority',
     enum: RepairPriority,
     example: RepairPriority.HIGH,

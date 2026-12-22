@@ -152,6 +152,24 @@ export class RepairsService {
       where.status = queryDto.status;
     }
 
+    // Several statuses at once ("RECEIVED,QUOTED,APPROVED") so a filter that
+    // covers a group of statuses is paged and counted by the database.
+    if (queryDto.statuses) {
+      const wanted = queryDto.statuses
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean);
+      const invalid = wanted.filter((value) => !(value in RepairStatus));
+      if (invalid.length > 0) {
+        throw new BadRequestException(
+          `Unknown repair status: ${invalid.join(', ')}`,
+        );
+      }
+      if (wanted.length > 0) {
+        where.status = { in: wanted };
+      }
+    }
+
     if (queryDto.customerId) {
       where.customerId = queryDto.customerId;
     }
@@ -265,6 +283,10 @@ export class RepairsService {
           throw new NotFoundException('Repair not found');
         }
 
+        const statusChanged =
+          !!updateRepairDto.status &&
+          updateRepairDto.status !== existingRepair.status;
+
         const updated = await prisma.repairs.update({
           where: { id },
           data: {
@@ -281,19 +303,22 @@ export class RepairsService {
             estimatedDueDate: updateRepairDto.expectedCompletionDate
               ? new Date(updateRepairDto.expectedCompletionDate)
               : existingRepair.estimatedDueDate,
+            // Stamp the dates only when the status actually moves, so saving
+            // other details on a finished repair keeps its original dates.
             completedDate:
-              updateRepairDto.status === 'COMPLETED'
+              statusChanged && updateRepairDto.status === 'COMPLETED'
                 ? new Date()
                 : existingRepair.completedDate,
             collectedDate:
-              updateRepairDto.status === 'COLLECTED'
+              statusChanged && updateRepairDto.status === 'COLLECTED'
                 ? new Date()
                 : existingRepair.collectedDate,
+            // `??` (not `||`) so an empty string clears a note.
             customerNotes:
-              updateRepairDto.customerInstructions ||
+              updateRepairDto.customerInstructions ??
               existingRepair.customerNotes,
             internalNotes:
-              updateRepairDto.internalNotes || existingRepair.internalNotes,
+              updateRepairDto.internalNotes ?? existingRepair.internalNotes,
             tagId:
               updateRepairDto.tagId !== undefined
                 ? updateRepairDto.tagId
@@ -311,10 +336,7 @@ export class RepairsService {
         });
 
         // Add status history entry (atomic with the status change)
-        if (
-          updateRepairDto.status &&
-          updateRepairDto.status !== existingRepair.status
-        ) {
+        if (statusChanged) {
           await prisma.repair_status_history.create({
             data: {
               id: generateId(),
@@ -322,8 +344,10 @@ export class RepairsService {
               oldStatus: existingRepair.status,
               newStatus: updateRepairDto.status as any,
               changedBy: userId,
+              // The web form sends the note as `notes`; accept both.
               notes:
-                updateRepairDto.statusNotes ||
+                updateRepairDto.statusNotes?.trim() ||
+                updateRepairDto.notes?.trim() ||
                 `Status changed to ${updateRepairDto.status}`,
             } as any,
           });
@@ -550,19 +574,32 @@ export class RepairsService {
     userId: string,
     idempotencyKey?: string,
   ): Promise<any> {
-    return this.replayOrRun('repair-note', idempotencyKey, () =>
-      // Add to status history instead of notes
-      this.repairsRepo.createStatusHistory({
+    return this.replayOrRun('repair-note', idempotencyKey, async () => {
+      // The repair must belong to the caller's shop.
+      const repair = await this.repairsRepo.findFirst({
+        where: { id, tenantId },
+      });
+      if (!repair) {
+        throw new NotFoundException('Repair not found');
+      }
+      const note = String(createNoteDto?.note ?? '').trim();
+      if (!note) {
+        throw new BadRequestException('Note cannot be empty');
+      }
+
+      // Notes live in the status history; record the repair's current status
+      // on both sides so the entry never reads as a status change.
+      return this.repairsRepo.createStatusHistory({
         data: {
           id: generateId(),
           repairId: id,
-          oldStatus: null,
-          newStatus: 'RECEIVED', // Default status
+          oldStatus: repair.status,
+          newStatus: repair.status,
           changedBy: userId,
-          notes: createNoteDto.note,
+          notes: note,
         } as any,
-      }),
-    );
+      });
+    });
   }
 
   async cancel(
@@ -589,7 +626,7 @@ export class RepairsService {
 
         const updated = await prisma.repairs.update({
           where: { id },
-          data: { status: 'CANCELLED' },
+          data: { status: 'CANCELLED', updatedAt: new Date() },
           include: { customers: true, users: true },
         });
 
@@ -622,6 +659,12 @@ export class RepairsService {
     sendSMS: boolean = true,
     idempotencyKey?: string,
   ): Promise<RepairResponseDto> {
+    if (!newStatus || !(newStatus in RepairStatus)) {
+      throw new BadRequestException(
+        `Unknown repair status: ${String(newStatus)}`,
+      );
+    }
+
     return this.replayOrRun('repair-status', idempotencyKey, async () => {
       // Status update + history are written atomically; the repair row is
       // locked FOR UPDATE so concurrent status changes serialize instead of
@@ -651,13 +694,14 @@ export class RepairsService {
             data: {
               status: newStatus,
               completedDate:
-                newStatus === 'COMPLETED'
+                newStatus === 'COMPLETED' && oldStatus !== 'COMPLETED'
                   ? new Date()
                   : existingRepair.completedDate,
               collectedDate:
-                newStatus === 'COLLECTED'
+                newStatus === 'COLLECTED' && oldStatus !== 'COLLECTED'
                   ? new Date()
                   : existingRepair.collectedDate,
+              updatedAt: new Date(),
             },
             include: { customers: true, users: true },
           });
@@ -1081,7 +1125,8 @@ export class RepairsService {
       isOverdue:
         repair.estimatedDueDate &&
         repair.status !== 'COMPLETED' &&
-        repair.status !== 'COLLECTED'
+        repair.status !== 'COLLECTED' &&
+        repair.status !== 'CANCELLED'
           ? new Date() > repair.estimatedDueDate
           : false,
       tagId: repair.tagId || null,

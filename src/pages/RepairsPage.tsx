@@ -142,12 +142,14 @@ const convertRepairToUI = (repair: Repair): UIRepairJob => ({
 
 const PAGE_SIZE = 50;
 
-// Map UI status filter to backend status values
-const statusToBackend: Partial<Record<UIRepairStatus | 'all', BackendRepairStatus | undefined>> = {
-  'in-progress': 'IN_PROGRESS',
-  'completed': 'COMPLETED',
-  'collected': 'COLLECTED',
-};
+// Backend statuses behind each filter. Derived from statusMapping so the
+// filter and the status shown on each card can never disagree.
+const statusesForFilter = (status: UIRepairStatus | 'all'): BackendRepairStatus[] =>
+  status === 'all'
+    ? []
+    : (Object.keys(statusMapping) as BackendRepairStatus[]).filter(
+        key => statusMapping[key] === status,
+      );
 
 const tagColorClasses: Record<string, string> = {
   blue: 'bg-blue-100 text-blue-700 border border-blue-200',
@@ -202,21 +204,15 @@ const RepairsPage: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const backendStatus = statusToBackend[status];
+      // The server does the filtering, so pages and the total count are right
+      // (filtering one page at a time in the browser left pages half empty).
+      const backendStatuses = statusesForFilter(status);
       const filters: any = {};
       if (search) filters.search = search;
-      if (backendStatus) filters.status = backendStatus;
+      if (backendStatuses.length > 0) filters.statuses = backendStatuses.join(',');
 
       const result = await repairService.getRepairs(page, PAGE_SIZE, filters);
-      const uiRepairs = result.data.map(convertRepairToUI);
-
-      // Client-side status filter for UI statuses that map to multiple backend statuses
-      // (e.g. 'received' = RECEIVED|QUOTED|APPROVED|CANCELLED)
-      const filtered = status !== 'all' && !backendStatus
-        ? uiRepairs.filter(job => job.status === status)
-        : uiRepairs;
-
-      setRepairJobs(filtered);
+      setRepairJobs(result.data.map(convertRepairToUI));
       setCurrentPage(result.meta?.page || page);
       setTotalPages(result.meta?.totalPages || 1);
       setTotalCount(result.meta?.total || 0);
@@ -575,7 +571,7 @@ const RepairsPage: React.FC = () => {
             <div className="text-center">
               <p className="text-red-600 mb-2">Error loading repair jobs</p>
               <Button
-                onClick={loadRepairs}
+                onClick={() => loadRepairs(currentPage, searchTerm, selectedStatus)}
                 variant="outline"
                 size="sm"
                 className="text-red-600 border-red-300 hover:bg-red-50"
