@@ -2138,3 +2138,26 @@ model gift_card_transactions {
 
   @@index([giftCardId])
 }
+
+// ─── Texts to customers ─────────────────────────────────────────────────────
+// Every text the POS sends, with what the text provider answered.
+model sms_messages {
+  id                String   @id
+  tenantId          String
+  phone             String // E.164
+  text              String
+  senderName        String?
+  sentAt            DateTime
+  status            String // sent | failed
+  statusDetail      String? // why it failed, in words for staff
+  providerMessageId String?
+  repairId          String?
+  customerId        String?
+  createdBy         String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime
+
+  @@index([tenantId, repairId])
+  @@index([tenantId, phone, sentAt])
+  @@map("sms_messages")
+}

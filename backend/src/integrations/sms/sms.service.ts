@@ -1,174 +1,242 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
+import { PrismaService } from '../../core/prisma/prisma.service';
+import {
+  RepairStatusSMSData,
+  buildRepairStatusMessage,
+  checkText,
+  newId,
+  toE164,
+} from './sms.util';
+
+export type { RepairStatusSMSData } from './sms.util';
+
+/**
+ * Texts to customers, sent straight to ClickSend from the POS server.
+ *
+ * The ClickSend login lives only in the server's settings
+ * (CLICKSEND_USERNAME, CLICKSEND_API_KEY) and is never sent to the browser.
+ * Every text is recorded in `sms_messages` with what ClickSend answered.
+ */
+
+export const SMS_NOT_SET_UP = "Texts aren't set up. Ask Truedesk.";
+
+export interface SmsStatus {
+  /** True when a text can be sent. */
+  canSend: boolean;
+  /** The number or name texts are sent from. */
+  number: string | null;
+  /** What to show staff when texts can't be sent. */
+  message: string | null;
+}
 
 export interface SMSResult {
   success: boolean;
   messageId?: string;
   error?: string;
-  creditsUsed?: number;
-  creditsRemaining?: number;
 }
 
-export interface RepairStatusSMSData {
-  customerName: string;
-  customerPhone: string;
-  repairNumber: string;
-  oldStatus: string;
-  newStatus: string;
-  itemDescription: string;
-  estimatedCompletionDate?: string;
-  shopName: string;
-  shopPhone: string;
+export interface SendSmsInput {
+  to: string;
+  message: string;
+  senderName?: string | null;
+  repairId?: string | null;
+  customerId?: string | null;
+  userId?: string | null;
 }
+
+/** ClickSend's per-message answers that mean "not sent", in words for staff. */
+const CLICKSEND_REASONS: Record<string, string> = {
+  INVALID_RECIPIENT: 'ClickSend did not accept that phone number.',
+  INSUFFICIENT_CREDIT: 'The text account is out of credit. Ask Truedesk.',
+  INVALID_SENDER_ID:
+    "The shop's sending number was not accepted. Ask Truedesk.",
+  COUNTRY_NOT_ENABLED: 'Texts to that country are not switched on.',
+  THROTTLED: 'Too many texts at once. Try again in a minute.',
+  OPTED_OUT: 'This customer has opted out of texts.',
+};
 
 @Injectable()
 export class SmsService {
   private readonly logger = new Logger(SmsService.name);
-  private readonly baseUrl = 'https://api.voodoosms.com/sendsms';
+  private readonly sendUrl = 'https://rest.clicksend.com/v3/sms/send';
 
-  constructor(private configService: ConfigService) {}
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly prisma: PrismaService,
+  ) {}
 
-  async sendSMS(params: {
-    to: string;
-    message: string;
-    reference?: string;
-    from?: string;
-  }): Promise<SMSResult> {
-    const apiKey = this.configService.get<string>('VOODOOSMS_API_KEY');
-    const senderId =
-      params.from ||
-      this.configService.get<string>('VOODOOSMS_SENDER_ID', 'MPS Jewel');
+  private credentials(): { username: string; apiKey: string } | null {
+    const username = this.configService.get<string>('CLICKSEND_USERNAME');
+    const apiKey = this.configService.get<string>('CLICKSEND_API_KEY');
+    return username && apiKey ? { username, apiKey } : null;
+  }
 
-    if (!apiKey) {
-      this.logger.error('VoodooSMS API key not configured');
-      return { success: false, error: 'VoodooSMS API key not configured' };
+  /** The number (or name) texts are sent from. */
+  private sender(): string | null {
+    return this.configService.get<string>('CLICKSEND_FROM')?.trim() || null;
+  }
+
+  getStatus(): SmsStatus {
+    const ready = this.credentials() !== null;
+    return {
+      canSend: ready,
+      number: ready ? this.sender() : null,
+      message: ready ? null : SMS_NOT_SET_UP,
+    };
+  }
+
+  /** Send one text and record it, whether or not it went. */
+  async sendSMS(tenantId: string, input: SendSmsInput): Promise<SMSResult> {
+    const credentials = this.credentials();
+    if (!credentials) return { success: false, error: SMS_NOT_SET_UP };
+
+    const phone = toE164(input.to);
+    if (!phone) {
+      return {
+        success: false,
+        error: "That phone number doesn't look right, so the text wasn't sent.",
+      };
+    }
+    const checked = checkText(input.message);
+    if (checked.ok === false) return { success: false, error: checked.error };
+
+    const id = newId();
+    const outcome = await this.callClickSend(credentials, {
+      to: phone,
+      body: checked.text,
+      reference: id,
+    });
+
+    const now = new Date();
+    try {
+      await this.prisma.sms_messages.create({
+        data: {
+          id,
+          tenantId,
+          phone,
+          text: checked.text,
+          senderName: input.senderName?.trim() || null,
+          sentAt: now,
+          status: outcome.success ? 'sent' : 'failed',
+          statusDetail: outcome.success ? null : outcome.error,
+          providerMessageId: outcome.providerMessageId ?? null,
+          repairId: input.repairId ?? null,
+          customerId: input.customerId ?? null,
+          createdBy: input.userId ?? null,
+          updatedAt: now,
+        },
+      });
+    } catch (error) {
+      // The text itself is what matters; a failed record must not hide it.
+      this.logger.error(`Could not record a text: ${error?.message}`);
     }
 
-    const cleanPhone = this.formatUKPhone(params.to);
+    return outcome.success
+      ? { success: true, messageId: id }
+      : { success: false, messageId: id, error: outcome.error };
+  }
 
+  private async callClickSend(
+    credentials: { username: string; apiKey: string },
+    message: { to: string; body: string; reference: string },
+  ): Promise<{ success: boolean; providerMessageId?: string; error?: string }> {
+    const from = this.sender();
     try {
-      this.logger.log(`Sending SMS to ${cleanPhone} via VoodooSMS`);
-
       const response = await axios.post(
-        this.baseUrl,
+        this.sendUrl,
         {
-          to: cleanPhone,
-          from: senderId,
-          msg: params.message,
-          external_reference: params.reference || `mps_${Date.now()}`,
+          messages: [
+            {
+              source: 'truedesk-pos',
+              to: message.to,
+              body: message.body,
+              custom_string: message.reference,
+              ...(from ? { from } : {}),
+            },
+          ],
         },
         {
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            'Content-Type': 'application/json',
+          auth: {
+            username: credentials.username,
+            password: credentials.apiKey,
           },
+          headers: { 'Content-Type': 'application/json' },
           timeout: 15000,
         },
       );
 
-      const data = response.data;
-      this.logger.log(`VoodooSMS response: ${JSON.stringify(data)}`);
-
-      const succeeded = data?.count > 0 || data?.messages || data?.id;
-
-      if (succeeded) {
-        return {
-          success: true,
-          messageId: String(
-            data?.messages?.[0]?.id || data?.id || `sent_${Date.now()}`,
-          ),
-          creditsUsed: data?.credits || data?.count || 1,
-          creditsRemaining: data?.balance,
-        };
+      const result = response.data?.data?.messages?.[0];
+      const status: string | undefined = result?.status;
+      if (status === 'SUCCESS') {
+        this.logger.log(`Text accepted by ClickSend (${result.message_id})`);
+        return { success: true, providerMessageId: String(result.message_id) };
       }
-
+      this.logger.warn(`ClickSend did not send the text: ${status}`);
       return {
         success: false,
-        error: data?.error || data?.message || 'SMS sending failed',
+        error:
+          CLICKSEND_REASONS[status ?? ''] ??
+          `ClickSend did not send the text (${status ?? 'no reason given'}).`,
       };
     } catch (error) {
-      const status = error.response?.status;
-      const responseData = error.response?.data;
-      const detail =
-        typeof responseData?.error === 'string'
-          ? responseData.error
-          : typeof responseData?.message === 'string'
-            ? responseData.message
-            : responseData
-              ? JSON.stringify(responseData)
-              : error.message;
-      this.logger.error(`VoodooSMS failed [HTTP ${status}]: ${detail}`);
-      return { success: false, error: detail };
+      const httpStatus: number | undefined = error?.response?.status;
+      this.logger.error(
+        `ClickSend request failed [HTTP ${httpStatus ?? 'none'}]`,
+      );
+      if (httpStatus === 401 || httpStatus === 403) {
+        return {
+          success: false,
+          error: 'The text account login was refused. Ask Truedesk.',
+        };
+      }
+      return {
+        success: false,
+        error: httpStatus
+          ? `The text service answered with an error (${httpStatus}). Try again.`
+          : 'The text service could not be reached. Check the connection and try again.',
+      };
     }
   }
 
-  async sendRepairStatusSMS(data: RepairStatusSMSData): Promise<SMSResult> {
-    const message = this.buildRepairMessage(data);
-    this.logger.log(
-      `Repair SMS: ${data.repairNumber} ${data.oldStatus} → ${data.newStatus} → ${data.customerPhone}`,
-    );
-    return this.sendSMS({
-      to: data.customerPhone,
-      message,
-      reference: `repair_${data.repairNumber}`,
+  /** The texts sent for a repair, oldest first. */
+  async listMessages(tenantId: string, repairId: string) {
+    const rows = await this.prisma.sms_messages.findMany({
+      where: { tenantId, repairId },
+      orderBy: { sentAt: 'asc' },
+      take: 200,
     });
-  }
-
-  async testSMS(phoneNumber: string): Promise<SMSResult> {
-    return this.sendSMS({
-      to: phoneNumber,
-      message: `Test message from MPS Jewelry System at ${new Date().toLocaleTimeString('en-GB')}. SMS integration is working correctly!`,
-      reference: 'test_message',
-    });
-  }
-
-  async getBalance(): Promise<{ balance?: number; error?: string }> {
     return {
-      error:
-        'VoodooSMS returns balance with each SMS send. Check send responses for current balance.',
+      messages: rows.map((m) => ({
+        id: m.id,
+        text: m.text,
+        senderName: m.senderName,
+        sentAt: m.sentAt.toISOString(),
+        status: m.status,
+        statusDetail: m.statusDetail,
+        repairId: m.repairId,
+      })),
     };
   }
 
-  private buildRepairMessage(data: RepairStatusSMSData): string {
-    const templates: Record<string, string> = {
-      RECEIVED: `Your jewelry repair (${data.repairNumber}) for "${data.itemDescription}" has been received and is being assessed.`,
-      QUOTED: `A quote is ready for repair ${data.repairNumber} - "${data.itemDescription}". Please contact us to approve.`,
-      APPROVED: `Repair ${data.repairNumber} approved and work will begin shortly. "${data.itemDescription}".`,
-      IN_PROGRESS: `Your repair ${data.repairNumber} is now in progress. "${data.itemDescription}" is being worked on.`,
-      WAITING_PARTS: `Repair ${data.repairNumber} is waiting for parts. "${data.itemDescription}" - we will update you soon.`,
-      DELAYED: `Update on repair ${data.repairNumber}: "${data.itemDescription}" is experiencing a delay.${data.estimatedCompletionDate ? ` New estimate: ${data.estimatedCompletionDate}.` : ''}`,
-      COMPLETED: `Great news! Your repair ${data.repairNumber} is complete. "${data.itemDescription}" is ready for collection.`,
-      READY_FOR_COLLECTION: `Your repair ${data.repairNumber} - "${data.itemDescription}" is ready for collection at our shop.`,
-      COLLECTED: `Thank you! Repair ${data.repairNumber} has been collected. We hope you love your restored "${data.itemDescription}".`,
-      CANCELLED: `Repair ${data.repairNumber} for "${data.itemDescription}" has been cancelled.`,
-    };
-
-    let msg =
-      templates[data.newStatus] ??
-      `Update for repair ${data.repairNumber} - "${data.itemDescription}": ${data.newStatus}`;
-
-    if (
-      data.estimatedCompletionDate &&
-      ['IN_PROGRESS', 'APPROVED', 'WAITING_PARTS'].includes(data.newStatus)
-    ) {
-      msg += ` Est. completion: ${data.estimatedCompletionDate}.`;
-    }
-
-    msg += ` ${data.shopName} - ${data.shopPhone}`;
-
-    if (msg.length > 459) {
-      msg = msg.substring(0, 456) + '...';
-    }
-
-    return msg;
-  }
-
-  private formatUKPhone(phone: string): string {
-    const digits = phone.replace(/\D/g, '');
-    if (digits.startsWith('44')) return digits;
-    if (digits.startsWith('0')) return '44' + digits.slice(1);
-    if (digits.length === 10) return '44' + digits;
-    return digits;
+  sendRepairStatusSMS(
+    tenantId: string,
+    data: RepairStatusSMSData,
+    context: {
+      repairId?: string;
+      customerId?: string | null;
+      userId?: string;
+      senderName?: string | null;
+    } = {},
+  ): Promise<SMSResult> {
+    return this.sendSMS(tenantId, {
+      to: data.customerPhone,
+      message: buildRepairStatusMessage(data),
+      senderName: context.senderName,
+      repairId: context.repairId,
+      customerId: context.customerId,
+      userId: context.userId,
+    });
   }
 }

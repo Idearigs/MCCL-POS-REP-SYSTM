@@ -737,7 +737,8 @@ export class RepairsService {
           const smsData: RepairStatusSMSData = {
             customerName: `${existingRepair.customers.firstName} ${existingRepair.customers.lastName}`,
             customerPhone: existingRepair.customers.phone,
-            repairNumber: existingRepair.repairNumber,
+            // The customer knows the job by the shop's own Repair ID.
+            repairNumber: existingRepair.rmaId || existingRepair.repairNumber,
             oldStatus: oldStatus,
             newStatus: newStatus,
             itemDescription: existingRepair.itemDescription || 'Jewelry repair',
@@ -748,7 +749,20 @@ export class RepairsService {
             shopPhone,
           };
 
-          const smsResult = await this.smsService.sendRepairStatusSMS(smsData);
+          const actor = await this.prismaService.users.findFirst({
+            where: { id: userId, tenantId },
+            select: { firstName: true },
+          });
+          const smsResult = await this.smsService.sendRepairStatusSMS(
+            tenantId,
+            smsData,
+            {
+              repairId: id,
+              customerId: existingRepair.customerId,
+              userId,
+              senderName: actor?.firstName,
+            },
+          );
 
           if (smsResult.success) {
             this.logger.log(
@@ -763,7 +777,7 @@ export class RepairsService {
                 oldStatus: null,
                 newStatus: newStatus,
                 changedBy: userId,
-                notes: `SMS notification sent to ${existingRepair.customers.phone} - Message ID: ${smsResult.messageId}`,
+                notes: `Text sent to customer (${existingRepair.customers.phone})`,
               } as any,
             });
           } else {
@@ -1094,6 +1108,7 @@ export class RepairsService {
       customerName: repair.customers
         ? `${repair.customers.firstName} ${repair.customers.lastName}`
         : 'Unknown',
+      customerPhone: repair.customers?.phone || null,
       status: repair.status,
       priority: repair.priority,
       itemDescription: repair.itemDescription,

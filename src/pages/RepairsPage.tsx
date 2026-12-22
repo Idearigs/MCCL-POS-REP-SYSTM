@@ -3,10 +3,9 @@ import { useLocation } from 'react-router-dom';
 import MainLayout from '@/components/layout/MainLayout';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { Search, Filter, Plus, Calendar, Trash2, LayoutGrid, List, Eye, Edit, Settings, ChevronLeft, ChevronRight, QrCode, X } from 'lucide-react';
+import { Search, Filter, Plus, Trash2, Settings, ChevronLeft, ChevronRight, QrCode, X } from 'lucide-react';
 import QRCode from 'react-qr-code';
-import RepairJobCard from '@/components/repair/RepairJobCard';
-import RepairStatusBadge from '@/components/repair/RepairStatusBadge';
+import RepairsTable from '@/components/repair/RepairsTable';
 import NewRepairJobForm from '@/components/repair/NewRepairJobForm';
 import RepairDetailModal from '@/components/repair/RepairDetailModal';
 import RepairMessagesSettings from '@/components/repair/RepairMessagesSettings';
@@ -18,14 +17,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import {
   Card,
   CardContent,
@@ -98,6 +89,7 @@ interface UIRepairJob {
   customerInstructions?: string;
   internalNotes?: string;
   phoneNumber?: string;
+  technician?: string;
   email?: string;
   notes?: string;
   createdAt: string;
@@ -106,6 +98,13 @@ interface UIRepairJob {
   afterImages?: string[];
   progressImages?: string[];
 }
+
+// Who handled the job: the technician recorded by the old repair system for
+// imported repairs, otherwise the staff member who booked it in.
+const technicianOf = (repair: Repair): string => {
+  const imported = /Technician:\s*([^|]+)/.exec(repair.internalNotes || '');
+  return (imported?.[1] || repair.createdByName || '').trim();
+};
 
 // Convert backend repair to UI format
 const convertRepairToUI = (repair: Repair): UIRepairJob => ({
@@ -125,7 +124,8 @@ const convertRepairToUI = (repair: Repair): UIRepairJob => ({
   expectedCompletionDate: repair.expectedCompletionDate,
   customerInstructions: repair.customerInstructions || '',
   internalNotes: repair.internalNotes || '',
-  phoneNumber: '',
+  phoneNumber: repair.customerPhone || '',
+  technician: technicianOf(repair),
   email: '',
   notes: repair.notes || repair.internalNotes || repair.customerInstructions || '',
   createdAt: repair.createdAt,
@@ -140,7 +140,8 @@ const convertRepairToUI = (repair: Repair): UIRepairJob => ({
   progressImages: repair.progressImages || []
 });
 
-const PAGE_SIZE = 50;
+const PAGE_SIZES = [25, 50, 100];
+const DEFAULT_PAGE_SIZE = 100;
 
 // Backend statuses behind each filter. Derived from statusMapping so the
 // filter and the status shown on each card can never disagree.
@@ -150,18 +151,6 @@ const statusesForFilter = (status: UIRepairStatus | 'all'): BackendRepairStatus[
     : (Object.keys(statusMapping) as BackendRepairStatus[]).filter(
         key => statusMapping[key] === status,
       );
-
-const tagColorClasses: Record<string, string> = {
-  blue: 'bg-blue-100 text-blue-700 border border-blue-200',
-  yellow: 'bg-yellow-100 text-yellow-700 border border-yellow-200',
-  orange: 'bg-orange-100 text-orange-700 border border-orange-200',
-  red: 'bg-red-100 text-red-700 border border-red-200',
-  green: 'bg-green-100 text-green-700 border border-green-200',
-  purple: 'bg-purple-100 text-purple-700 border border-purple-200',
-  pink: 'bg-pink-100 text-pink-700 border border-pink-200',
-  gray: 'bg-gray-100 text-gray-700 border border-gray-200',
-  cyan: 'bg-cyan-100 text-cyan-700 border border-cyan-200',
-};
 
 const RepairsPage: React.FC = () => {
   const location = useLocation();
@@ -190,7 +179,7 @@ const RepairsPage: React.FC = () => {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [repairToDelete, setRepairToDelete] = useState<string | null>(null);
   const [isFilterOpen, setIsFilterOpen] = useState(false);
-  const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [isMessagesSettingsOpen, setIsMessagesSettingsOpen] = useState(false);
   const searchDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -200,7 +189,12 @@ const RepairsPage: React.FC = () => {
     localStorage.removeItem('repairs');
   }, []);
 
-  const loadRepairs = async (page: number, search: string, status: UIRepairStatus | 'all') => {
+  const loadRepairs = async (
+    page: number,
+    search: string,
+    status: UIRepairStatus | 'all',
+    size: number = pageSize,
+  ) => {
     setLoading(true);
     setError(null);
     try {
@@ -211,7 +205,7 @@ const RepairsPage: React.FC = () => {
       if (search) filters.search = search;
       if (backendStatuses.length > 0) filters.statuses = backendStatuses.join(',');
 
-      const result = await repairService.getRepairs(page, PAGE_SIZE, filters);
+      const result = await repairService.getRepairs(page, size, filters);
       setRepairJobs(result.data.map(convertRepairToUI));
       setCurrentPage(result.meta?.page || page);
       setTotalPages(result.meta?.totalPages || 1);
@@ -242,6 +236,12 @@ const RepairsPage: React.FC = () => {
     setSelectedStatus(status);
     setCurrentPage(1);
     loadRepairs(1, searchTerm, status);
+  };
+
+  const handlePageSizeChange = (size: number) => {
+    setPageSize(size);
+    setCurrentPage(1);
+    loadRepairs(1, searchTerm, selectedStatus, size);
   };
 
   const handlePageChange = (page: number) => {
@@ -444,26 +444,19 @@ const RepairsPage: React.FC = () => {
           </div>
           
           <div className="flex flex-wrap gap-2 w-full sm:w-auto sm:flex-nowrap">
-            <div className="flex items-center bg-white/90 rounded-full border border-navy/10 shadow-sm">
-              <Button
-                variant={viewMode === 'grid' ? 'default' : 'ghost'}
-                size="sm"
-                onClick={() => setViewMode('grid')}
-                className={`rounded-l-full ${viewMode === 'grid' ? 'bg-navy text-white hover:bg-navy-dark' : 'text-navy hover:bg-navy/5'}`}
+            <label className="flex items-center gap-2 text-sm text-gray-600">
+              Show:
+              <select
+                aria-label="Repairs per page"
+                value={pageSize}
+                onChange={(e) => handlePageSizeChange(Number(e.target.value))}
+                className="h-9 rounded-md border border-gray-200 bg-white px-2 text-sm text-gray-900 shadow-sm"
               >
-                <LayoutGrid size={16} className="mr-2" />
-                Grid
-              </Button>
-              <Button
-                variant={viewMode === 'table' ? 'default' : 'ghost'}
-                size="sm"
-                onClick={() => setViewMode('table')}
-                className={`rounded-r-full ${viewMode === 'table' ? 'bg-navy text-white hover:bg-navy-dark' : 'text-navy hover:bg-navy/5'}`}
-              >
-                <List size={16} className="mr-2" />
-                Table
-              </Button>
-            </div>
+                {PAGE_SIZES.map(size => (
+                  <option key={size} value={size}>{size}</option>
+                ))}
+              </select>
+            </label>
 
             <Button
               variant="outline"
@@ -581,140 +574,12 @@ const RepairsPage: React.FC = () => {
             </div>
           </div>
         ) : repairJobs.length > 0 ? (
-          viewMode === 'grid' ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-              {repairJobs.map(job => (
-                <RepairJobCard
-                  key={job.id}
-                  id={job.id}
-                  repairNumber={job.repairNumber}
-                  customerName={job.customerName}
-                  itemDescription={job.itemDescription}
-                  status={job.backendStatus}
-                  tagId={job.tagId}
-                  dueDate={job.dueDate}
-                  estimatedPrice={job.estimatedPrice}
-                  firstImage={job.images?.[0]}
-                  onClick={handleJobClick}
-                  onDelete={handleDeleteClick}
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="bg-white/90 backdrop-blur-sm rounded-xl shadow-sm border border-navy/10 overflow-hidden">
-              <Table>
-                <TableHeader>
-                  <TableRow className="bg-navy/5">
-                    <TableHead className="font-semibold text-navy w-12"></TableHead>
-                    <TableHead className="font-semibold text-navy">Date Created</TableHead>
-                    <TableHead className="font-semibold text-navy">Repair ID</TableHead>
-                    <TableHead className="font-semibold text-navy">Customer</TableHead>
-                    <TableHead className="font-semibold text-navy">Item Description</TableHead>
-                    <TableHead className="font-semibold text-navy">Tag</TableHead>
-                    <TableHead className="font-semibold text-navy">Status</TableHead>
-                    <TableHead className="font-semibold text-navy">Due Date</TableHead>
-                    <TableHead className="font-semibold text-navy">Est. Price</TableHead>
-                    <TableHead className="font-semibold text-navy text-center">Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {repairJobs.map((job) => {
-                    const tag = job.tagId ? getTag(job.tagId) : null;
-                    return (
-                    <TableRow
-                      key={job.id}
-                      className="cursor-pointer hover:bg-navy/5 transition-colors"
-                      onClick={() => handleJobClick(job.id)}
-                    >
-                      <TableCell className="p-1 pl-3">
-                        {job.images?.[0] ? (
-                          <div className="w-10 h-10 rounded-md overflow-hidden bg-gray-100 flex-shrink-0 border border-gray-200">
-                            <img
-                              src={job.images[0]}
-                              alt="Repair"
-                              className="w-full h-full object-cover"
-                              onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
-                            />
-                          </div>
-                        ) : (
-                          <div className="w-10 h-10 rounded-md bg-gray-100 border border-gray-200 flex items-center justify-center">
-                            <span className="text-gray-300 text-xs">—</span>
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-sm text-gray-600">
-                        {new Date(job.createdAt).toLocaleDateString('en-GB')}
-                      </TableCell>
-                      <TableCell className="text-sm text-gray-600 font-mono">
-                        {job.repairNumber || job.id.substring(0, 8) + '...'}
-                      </TableCell>
-                      <TableCell className="font-medium text-navy">{job.customerName}</TableCell>
-                      <TableCell className="text-sm text-gray-600 max-w-[180px] truncate">{job.itemDescription}</TableCell>
-                      <TableCell>
-                        {tag ? (
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${tagColorClasses[tag.color] || tagColorClasses.gray}`}>
-                            {tag.name}
-                          </span>
-                        ) : (
-                          <span className="text-gray-300 text-xs">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <RepairStatusBadge status={job.backendStatus} />
-                      </TableCell>
-                      <TableCell className="text-sm text-gray-600">
-                        {new Date(job.dueDate).toLocaleDateString('en-GB')}
-                      </TableCell>
-                      <TableCell className="text-sm text-gray-600 font-medium">
-                        £{parseFloat(job.estimatedPrice || '0').toFixed(2)}
-                      </TableCell>
-                      <TableCell className="text-center">
-                        <div className="flex items-center justify-center gap-1">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleJobClick(job.id);
-                            }}
-                            className="text-blue-600 hover:text-blue-700 hover:bg-blue-50"
-                            title="View Details"
-                          >
-                            <Eye size={16} />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleJobClick(job.id);
-                            }}
-                            className="text-navy hover:text-navy-dark hover:bg-navy/10"
-                            title="Edit Repair"
-                          >
-                            <Edit size={16} />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteClick(job.id);
-                            }}
-                            className="text-red-600 hover:text-red-700 hover:bg-red-50"
-                            title="Delete Repair"
-                          >
-                            <Trash2 size={16} />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-          )
+          <RepairsTable
+            rows={repairJobs}
+            getTag={getTag}
+            onOpen={handleJobClick}
+            onDelete={handleDeleteClick}
+          />
         ) : (
           <div className="flex items-center justify-center h-40 border border-gray-100 rounded-xl bg-white/50 backdrop-blur-sm">
             <p className="text-gray-400 flex flex-col items-center">

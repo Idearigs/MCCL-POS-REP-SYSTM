@@ -45,10 +45,10 @@ import {
 import { Input } from "@/components/ui/input";
 import { toast } from 'sonner';
 import { repairService } from '@/services/repairService';
-import { API_CONFIG } from '@/config/api';
 import { customerService, Customer } from '@/services/customerService';
 import { useRepairTags } from '@/contexts/RepairTagsContext';
 import RepairTagBadge from './RepairTagBadge';
+import RepairTextCard from './RepairTextCard';
 
 interface RepairDetailModalProps {
   repair: any;
@@ -79,11 +79,6 @@ const RepairDetailModal: React.FC<RepairDetailModalProps> = ({
   const [customerData, setCustomerData] = useState<Customer | null>(null);
   const [loadingCustomer, setLoadingCustomer] = useState(false);
 
-  // Message notification states
-  const [notifyCustomer, setNotifyCustomer] = useState(false);
-  const [messageTemplate, setMessageTemplate] = useState('');
-  const [customMessage, setCustomMessage] = useState('');
-  const [sendingMessage, setSendingMessage] = useState(false);
 
   // Status update states
   const [selectedStatus, setSelectedStatus] = useState(
@@ -273,20 +268,6 @@ const RepairDetailModal: React.FC<RepairDetailModalProps> = ({
     }
   };
 
-  // Message templates - now editable
-  const getMessageTemplate = (template: string) => {
-    const templates = {
-      received: `Hello, we have received your ${currentRepair.itemDescription} for repair. We will contact you shortly with an estimate. Reference: ${currentRepair.repairNumber || 'N/A'}`,
-      quoted: `We have prepared a quote for your ${currentRepair.itemDescription} repair. Please contact us to discuss the details. Reference: ${currentRepair.repairNumber || 'N/A'}`,
-      approved: `Thank you for approving the repair. We will begin work on your ${currentRepair.itemDescription} shortly. Reference: ${currentRepair.repairNumber || 'N/A'}`,
-      inProgress: `Your ${currentRepair.itemDescription} repair is now in progress. We will notify you when it's ready for collection. Reference: ${currentRepair.repairNumber || 'N/A'}`,
-      completed: `Good news! Your ${currentRepair.itemDescription} repair is complete and ready for collection. Please contact us to arrange pickup. Reference: ${currentRepair.repairNumber || 'N/A'}`,
-      readyForCollection: `Your ${currentRepair.itemDescription} is ready for collection! Please visit us at your earliest convenience. Reference: ${currentRepair.repairNumber || 'N/A'}`,
-      custom: ''
-    };
-    return templates[template as keyof typeof templates] || '';
-  };
-
   // Update repair status
   const updateRepairStatus = async () => {
     const currentRawStatus =
@@ -340,71 +321,6 @@ const RepairDetailModal: React.FC<RepairDetailModalProps> = ({
       toast.error(`Failed to update status: ${error.message}`);
     } finally {
       setUpdatingRepairStatus(false);
-    }
-  };
-
-  // Send message to customer
-  const sendMessageToCustomer = async () => {
-    if (!customerData) {
-      toast.error('Customer information not available');
-      return;
-    }
-
-    if (!customerData.phone && !customerData.email) {
-      toast.error('Customer has no contact information');
-      return;
-    }
-
-    const messageToSend = customMessage?.trim() || getMessageTemplate(messageTemplate);
-
-    if (!messageToSend?.trim()) {
-      toast.error('Please enter a message or select a template');
-      return;
-    }
-
-    try {
-      setSendingMessage(true);
-
-      if (!customerData.phone) {
-        toast.error('Customer has no phone number for SMS');
-        return;
-      }
-
-      const axios = (await import('axios')).default;
-      const token = localStorage.getItem('accessToken');
-
-      const response = await axios.post(
-        `${API_CONFIG.BASE_URL}/sms/send`,
-        {
-          to: customerData.phone,
-          message: messageToSend,
-          reference: currentRepair.repairNumber || currentRepair.id,
-        },
-        {
-          headers: {
-            'Content-Type': 'application/json',
-            'x-tenant-id': API_CONFIG.TENANT_ID,
-            ...(token && { Authorization: `Bearer ${token}` }),
-          },
-        }
-      );
-
-      if (response.data?.success) {
-        toast.success(`SMS sent to ${customerData.firstName} ${customerData.lastName}`);
-      } else {
-        toast.error(`SMS failed: ${response.data?.error || 'Unknown error'}`);
-      }
-
-      // Reset message fields
-      setMessageTemplate('');
-      setCustomMessage('');
-
-    } catch (error: any) {
-      console.error('Failed to send message:', error);
-      const msg = error.response?.data?.message || error.message;
-      toast.error(`Failed to send SMS: ${msg}`);
-    } finally {
-      setSendingMessage(false);
     }
   };
 
@@ -1100,140 +1016,12 @@ const RepairDetailModal: React.FC<RepairDetailModalProps> = ({
               </CardContent>
             </Card>
 
-            {/* Customer Notification Section */}
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <MessageSquare size={16} />
-                  Send Message to Customer
-                </CardTitle>
-                <p className="text-sm text-gray-600">
-                  Notify customer about repair progress via SMS or Email
-                </p>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {/* Customer Contact Info Display */}
-                {customerData && (
-                  <div className="p-3 bg-blue-50 rounded-lg border border-blue-200">
-                    <div className="flex items-start gap-3">
-                      <User size={16} className="text-blue-600 mt-1" />
-                      <div className="flex-1">
-                        <p className="font-medium text-blue-900">
-                          {customerData.firstName} {customerData.lastName}
-                        </p>
-                        {customerData.phone && (
-                          <p className="text-sm text-blue-700 flex items-center gap-1 mt-1">
-                            <Phone size={12} />
-                            {customerData.phone}
-                          </p>
-                        )}
-                        {customerData.email && (
-                          <p className="text-sm text-blue-700 flex items-center gap-1 mt-1">
-                            <Mail size={12} />
-                            {customerData.email}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {!customerData && loadingCustomer && (
-                  <div className="p-3 bg-gray-50 rounded-lg text-center text-gray-500">
-                    Loading customer information...
-                  </div>
-                )}
-
-                {!customerData && !loadingCustomer && (
-                  <div className="p-3 bg-yellow-50 rounded-lg border border-yellow-200">
-                    <p className="text-sm text-yellow-800">Customer information not available</p>
-                  </div>
-                )}
-
-                {/* Message Template Selection */}
-                <div className="space-y-3">
-                  <div>
-                    <Label htmlFor="message-template">Message Template</Label>
-                    <Select value={messageTemplate} onValueChange={(value) => {
-                      setMessageTemplate(value);
-                      // Pre-fill custom message with template text for editing
-                      if (value !== 'custom' && value !== '') {
-                        setCustomMessage(getMessageTemplate(value));
-                      } else if (value === 'custom') {
-                        setCustomMessage('');
-                      }
-                    }}>
-                      <SelectTrigger className="w-full">
-                        <SelectValue placeholder="Select a message template..." />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="received">Repair Received</SelectItem>
-                        <SelectItem value="quoted">Quote Prepared</SelectItem>
-                        <SelectItem value="approved">Repair Approved</SelectItem>
-                        <SelectItem value="inProgress">In Progress</SelectItem>
-                        <SelectItem value="completed">Completed</SelectItem>
-                        <SelectItem value="readyForCollection">Ready for Collection</SelectItem>
-                        <SelectItem value="custom">Start from Blank</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  {/* Editable Message Area */}
-                  {messageTemplate && (
-                    <div>
-                      <div className="flex items-center justify-between mb-2">
-                        <Label htmlFor="message-content">Message Content</Label>
-                        <span className="text-xs text-gray-500">
-                          {messageTemplate !== 'custom' && 'Template selected - edit below'}
-                        </span>
-                      </div>
-                      <Textarea
-                        id="message-content"
-                        value={customMessage}
-                        onChange={(e) => setCustomMessage(e.target.value)}
-                        placeholder="Edit the message template or write your own message..."
-                        rows={5}
-                        className="font-mono text-sm"
-                      />
-                      <div className="flex justify-between items-center mt-1">
-                        <p className="text-xs text-gray-500">
-                          {customMessage.length} characters
-                        </p>
-                        {messageTemplate !== 'custom' && customMessage !== getMessageTemplate(messageTemplate) && (
-                          <p className="text-xs text-blue-600">Modified from template</p>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Send Button */}
-                  <Button
-                    onClick={sendMessageToCustomer}
-                    disabled={!messageTemplate || !customerData || sendingMessage || !customMessage?.trim()}
-                    className="w-full flex items-center gap-2"
-                    size="lg"
-                  >
-                    {sendingMessage ? (
-                      <>
-                        <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
-                        Sending Message...
-                      </>
-                    ) : (
-                      <>
-                        <MessageSquare size={16} />
-                        Send Message to Customer
-                      </>
-                    )}
-                  </Button>
-
-                  {!customerData?.phone && !customerData?.email && customerData && (
-                    <p className="text-xs text-yellow-600 text-center">
-                      ⚠️ Customer has no phone or email on file
-                    </p>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
+            {/* Text the customer */}
+            <RepairTextCard
+              repair={currentRepair}
+              customer={customerData}
+              loadingCustomer={loadingCustomer}
+            />
 
             {/* Repair Timeline */}
             <Card>
