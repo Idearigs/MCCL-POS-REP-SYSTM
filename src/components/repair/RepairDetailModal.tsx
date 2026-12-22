@@ -1016,7 +1016,7 @@ const RepairDetailModal: React.FC<RepairDetailModalProps> = ({
               </CardContent>
             </Card>
 
-            {/* Text the customer (Truedesk Cloud) */}
+            {/* Text the customer */}
             <RepairTextCard
               repair={currentRepair}
               customer={customerData}

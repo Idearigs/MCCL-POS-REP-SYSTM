@@ -2,8 +2,6 @@ import {
   SMS_MAX_LENGTH,
   buildRepairStatusMessage,
   checkText,
-  conversationId,
-  isoWithOffset,
   toE164,
 } from './sms.util';
 
@@ -30,20 +28,6 @@ describe('toE164', () => {
   });
 });
 
-describe('conversationId', () => {
-  it("matches the contract's check value", () => {
-    expect(conversationId('+447700900123')).toBe(
-      '1b0010b5-83e9-545c-b391-755355fe1c41',
-    );
-  });
-
-  it('is the same however the number was typed', () => {
-    expect(conversationId(toE164('07700 900123'))).toBe(
-      conversationId(toE164('+44 (0)7700 900123')),
-    );
-  });
-});
-
 describe('checkText', () => {
   it('accepts 459 characters and refuses 460', () => {
     expect(checkText('a'.repeat(SMS_MAX_LENGTH)).ok).toBe(true);
@@ -53,14 +37,6 @@ describe('checkText', () => {
   it('trims, and refuses an empty text', () => {
     expect(checkText('  hello  ')).toEqual({ ok: true, text: 'hello' });
     expect(checkText('   ').ok).toBe(false);
-  });
-});
-
-describe('isoWithOffset', () => {
-  it('writes the time with an offset', () => {
-    expect(isoWithOffset(new Date('2026-12-22T14:05:00.000Z'))).toBe(
-      '2026-12-22T14:05:00.000+00:00',
-    );
   });
 });
 

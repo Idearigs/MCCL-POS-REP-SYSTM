@@ -2139,73 +2139,25 @@ model gift_card_transactions {
   @@index([giftCardId])
 }
 
-// ─── Texts to customers (Truedesk Cloud) ─────────────────────────────────────
-// The POS hands each text to Truedesk Cloud, which sends it and files replies.
-
-// One per shop: the shop's connection to Truedesk Cloud.
-model sms_connections {
-  tenantId         String    @id
-  tokenEncrypted   String // device token, AES-256-GCM; never stored in plain text
-  deviceId         String?
-  deviceCode       String?
-  cloudTenantSlug  String?
-  cloudTenantName  String?
-  smsEnabled       Boolean   @default(false)
-  smsNumber        String?
-  profileVersion   Int       @default(0)
-  profileCheckedAt DateTime?
-  pullCursor       Int       @default(0)
-  disconnectedAt   DateTime? // set when the cloud answers 401 (switched off)
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime
-
-  @@map("sms_connections")
-}
-
-// One per phone number per shop. `id` is the cloud's conversation ID.
-model sms_threads {
-  tenantId      String
-  id            String // UUID v5 of the E.164 number
-  phone         String
-  name          String?
-  optedOut      Boolean   @default(false)
-  lastReply     String?
-  lastReplyAt   DateTime?
-  lastMessageAt DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime
-
-  @@id([tenantId, id])
-  @@map("sms_threads")
-}
-
-// Every text sent from the POS, and every reply the cloud filed.
+// ─── Texts to customers ─────────────────────────────────────────────────────
+// Every text the POS sends, with what the text provider answered.
 model sms_messages {
-  id                String   @id // the cloud's message ID (UUID v4 for ours)
+  id                String   @id
   tenantId          String
-  threadId          String
-  phone             String
-  direction         String // outgoing | incoming
+  phone             String // E.164
   text              String
   senderName        String?
   sentAt            DateTime
-  status            String? // cloud: queued | sent | delivered | failed (null = waiting)
-  statusDetail      String?
-  reply             String? // cloud, incoming: yes | no | stop | start | other
+  status            String // sent | failed
+  statusDetail      String? // why it failed, in words for staff
+  providerMessageId String?
   repairId          String?
   customerId        String?
   createdBy         String?
-  // Saved before the first send so a retry repeats the exact same request.
-  threadMutationId  String?
-  messageMutationId String?
-  pushState         String   @default("pending") // pending | accepted | rejected
-  pushError         String?
-  pushAttempts      Int      @default(0)
   createdAt         DateTime @default(now())
   updatedAt         DateTime
 
   @@index([tenantId, repairId])
-  @@index([tenantId, threadId, sentAt])
-  @@index([pushState])
+  @@index([tenantId, phone, sentAt])
   @@map("sms_messages")
 }

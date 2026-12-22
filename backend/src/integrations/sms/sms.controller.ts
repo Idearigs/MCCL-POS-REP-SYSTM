@@ -15,17 +15,8 @@ import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { SmsService } from './sms.service';
 import { JwtAuthGuard } from '../../shared/guards/jwt-auth.guard';
 import { TenantGuard } from '../../shared/guards/tenant.guard';
-import { RolesGuard } from '../../shared/guards/roles.guard';
-import { Roles } from '../../shared/decorators/roles.decorator';
 import { CurrentUser } from '../../shared/decorators/user.decorator';
 import { PrismaService } from '../../core/prisma/prisma.service';
-
-class ConnectSmsDto {
-  @IsString()
-  @MinLength(4)
-  @MaxLength(64)
-  pairingCode: string;
-}
 
 class SendSmsDto {
   @IsString()
@@ -45,10 +36,6 @@ class SendSmsDto {
   @IsOptional()
   @IsString()
   customerId?: string;
-
-  @IsOptional()
-  @IsString()
-  customerName?: string;
 }
 
 interface AuthedUser {
@@ -73,23 +60,8 @@ export class SmsController {
 
   @Get('status')
   @ApiOperation({ summary: 'Whether this shop can send texts' })
-  getStatus(@CurrentUser() user: AuthedUser) {
-    return this.smsService.getStatus(user.tenantId);
-  }
-
-  @Post('connect')
-  @HttpCode(HttpStatus.OK)
-  @Roles('OWNER')
-  @UseGuards(RolesGuard)
-  @ApiOperation({
-    summary: 'Connect this shop with a connection code from Truedesk (OWNER)',
-  })
-  async connect(@CurrentUser() user: AuthedUser, @Body() body: ConnectSmsDto) {
-    try {
-      return await this.smsService.connect(user.tenantId, body.pairingCode);
-    } catch (error) {
-      throw new BadRequestException(error?.message || 'Could not connect.');
-    }
+  getStatus() {
+    return this.smsService.getStatus();
   }
 
   @Post('send')
@@ -115,7 +87,6 @@ export class SmsController {
     const result = await this.smsService.sendSMS(user.tenantId, {
       to: body.to,
       message: body.message,
-      customerName: body.customerName,
       senderName: user.firstName,
       repairId: repair?.id ?? null,
       customerId: customer?.id ?? repair?.customerId ?? null,
@@ -123,33 +94,19 @@ export class SmsController {
     });
     return {
       success: result.success,
-      queued: result.queued === true,
       messageId: result.messageId,
-      message: result.success
-        ? result.queued
-          ? 'Saved. It will be sent as soon as Truedesk Cloud can be reached.'
-          : 'Text handed to Truedesk Cloud'
-        : 'Text not sent',
+      message: result.success ? 'Text sent' : 'Text not sent',
       error: result.error,
     };
   }
 
   @Get('messages')
-  @ApiOperation({
-    summary:
-      'Texts and replies for a repair, or the conversation with a number',
-  })
-  async messages(
+  @ApiOperation({ summary: 'Texts sent for a repair' })
+  messages(
     @CurrentUser() user: AuthedUser,
     @Query('repairId') repairId?: string,
-    @Query('phone') phone?: string,
-    @Query('refresh') refresh?: string,
   ) {
-    if (!repairId && !phone) {
-      throw new BadRequestException('Give a repairId or a phone number.');
-    }
-    // Ask the cloud for the latest delivery results and replies first.
-    if (refresh === 'true') await this.smsService.sync(user.tenantId);
-    return this.smsService.listMessages(user.tenantId, { repairId, phone });
+    if (!repairId) throw new BadRequestException('Give a repairId.');
+    return this.smsService.listMessages(user.tenantId, repairId);
   }
 }
