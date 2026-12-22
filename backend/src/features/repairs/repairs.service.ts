@@ -777,7 +777,7 @@ export class RepairsService {
                 oldStatus: null,
                 newStatus: newStatus,
                 changedBy: userId,
-                notes: `Text to customer ${smsResult.queued ? 'saved to send' : 'sent'} (${existingRepair.customers.phone})`,
+                notes: `Text sent to customer (${existingRepair.customers.phone})`,
               } as any,
             });
           } else {

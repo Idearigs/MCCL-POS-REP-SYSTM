@@ -1,10 +1,7 @@
-import { createHash, randomUUID } from 'crypto';
+import { randomUUID } from 'crypto';
 
-/** Longest text the cloud accepts: three text parts. */
+/** Longest text allowed: three text parts. */
 export const SMS_MAX_LENGTH = 459;
-
-/** Namespace for conversation IDs, fixed by the Truedesk Cloud contract. */
-const THREAD_NAMESPACE = 'b8d2f0a4-3c1e-4e7b-9a56-0d4c2e8f1a37';
 
 /**
  * A phone number in E.164 (`+447700900123`), or null when it can't be one.
@@ -27,27 +24,7 @@ export function toE164(input: string | null | undefined): string | null {
   return /^\+\d{7,15}$/.test(value) ? value : null;
 }
 
-/** The conversation ID for a number: UUID v5 of the E.164 number. */
-export function conversationId(e164: string): string {
-  const namespace = Buffer.from(THREAD_NAMESPACE.replace(/-/g, ''), 'hex');
-  const hash = createHash('sha1')
-    .update(namespace)
-    .update(Buffer.from(e164, 'utf8'))
-    .digest();
-  const bytes = hash.subarray(0, 16);
-  bytes[6] = (bytes[6] & 0x0f) | 0x50; // version 5
-  bytes[8] = (bytes[8] & 0x3f) | 0x80; // RFC 4122 variant
-  const hex = bytes.toString('hex');
-  return [
-    hex.slice(0, 8),
-    hex.slice(8, 12),
-    hex.slice(12, 16),
-    hex.slice(16, 20),
-    hex.slice(20, 32),
-  ].join('-');
-}
-
-/** A new random ID (UUID v4) for a message or a change. */
+/** A new random ID (UUID v4) for a text. */
 export const newId = (): string => randomUUID();
 
 /** The trimmed text if it can be sent, otherwise why not. */
@@ -66,10 +43,6 @@ export function checkText(
   }
   return { ok: true, text: trimmed };
 }
-
-/** ISO 8601 with offset, as the cloud expects for `sentAt`. */
-export const isoWithOffset = (date: Date): string =>
-  date.toISOString().replace('Z', '+00:00');
 
 export interface RepairStatusSMSData {
   customerName: string;

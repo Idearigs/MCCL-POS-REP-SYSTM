@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, CheckCheck, Clock, MessageSquare, Phone, RefreshCw, User, XCircle } from 'lucide-react';
+import { Check, MessageSquare, Phone, User, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -9,10 +9,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useRepairMessages } from '@/contexts/RepairMessagesContext';
 import {
   SMS_MAX_LENGTH,
-  SmsConversation,
   SmsMessage,
   SmsStatus,
-  smsReplyLabel,
   smsService,
   smsStatusLabel,
 } from '@/services/smsService';
@@ -40,47 +38,40 @@ const SAVED_PREFIX = 'saved:';
 const formatWhen = (iso: string) =>
   new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
-const StatusIcon = ({ message }: { message: SmsMessage }) => {
-  if (message.status === 'failed') return <XCircle size={14} className="text-red-600" />;
-  if (message.status === 'delivered') return <CheckCheck size={14} className="text-green-600" />;
-  if (message.status === 'sent') return <Check size={14} className="text-green-600" />;
-  return <Clock size={14} className="text-gray-400" />;
-};
+const StatusIcon = ({ message }: { message: SmsMessage }) =>
+  message.status === 'failed'
+    ? <XCircle size={14} className="text-red-600" />
+    : <Check size={14} className="text-green-600" />;
 
 /**
- * Text the customer about a repair. Texts go through Truedesk Cloud from the
- * shop's own number; delivery and the customer's YES / NO reply come back here.
+ * Text the customer about a repair, and see the texts already sent for it.
  */
 const RepairTextCard: React.FC<RepairTextCardProps> = ({ repair, customer, loadingCustomer }) => {
   const { templates: savedTemplates } = useRepairMessages();
   const [status, setStatus] = useState<SmsStatus | null>(null);
-  const [conversation, setConversation] = useState<SmsConversation>({ messages: [], optedOut: false });
+  const [messages, setMessages] = useState<SmsMessage[]>([]);
   const [template, setTemplate] = useState('');
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
 
-  const loadMessages = useCallback(
-    async (refresh: boolean) => {
-      try {
-        setConversation(await smsService.getRepairMessages(repair.id, refresh));
-      } catch {
-        // The list is a convenience; sending still works without it.
-      }
-    },
-    [repair.id],
-  );
+  const loadMessages = useCallback(async () => {
+    try {
+      setMessages((await smsService.getRepairMessages(repair.id)).messages);
+    } catch {
+      // The list is a convenience; sending still works without it.
+    }
+  }, [repair.id]);
 
   useEffect(() => {
     let cancelled = false;
     setTemplate('');
     setText('');
-    setConversation({ messages: [], optedOut: false });
+    setMessages([]);
     smsService
       .getStatus()
       .then(result => { if (!cancelled) setStatus(result); })
       .catch(() => { if (!cancelled) setStatus(null); });
-    loadMessages(false);
+    loadMessages();
     return () => { cancelled = true; };
   }, [repair.id, loadMessages]);
 
@@ -98,19 +89,12 @@ const RepairTextCard: React.FC<RepairTextCardProps> = ({ repair, customer, loadi
     setText(templateText(value));
   };
 
-  const refresh = async () => {
-    setRefreshing(true);
-    await loadMessages(true);
-    setRefreshing(false);
-  };
-
   const customerName = `${customer?.firstName ?? ''} ${customer?.lastName ?? ''}`.trim();
   const trimmed = text.trim();
   const tooLong = trimmed.length > SMS_MAX_LENGTH;
   const blocked =
     !status ? 'Checking whether texts are set up…'
     : !status.canSend ? status.message
-    : conversation.optedOut ? "This customer replied STOP, so they can't be texted until they reply START."
     : customer && !customer.phone ? 'This customer has no phone number on file.'
     : null;
   const canSend = !blocked && !!customer?.phone && !!trimmed && !tooLong && !sending;
@@ -124,20 +108,15 @@ const RepairTextCard: React.FC<RepairTextCardProps> = ({ repair, customer, loadi
         message: trimmed,
         repairId: repair.id,
         customerId: customer.id,
-        customerName: customerName || undefined,
       });
       if (result.success) {
-        toast.success(
-          result.queued
-            ? 'Text saved. It will be sent as soon as the connection is back.'
-            : `Text sent to ${customerName || 'the customer'}`,
-        );
+        toast.success(`Text sent to ${customerName || 'the customer'}`);
         setTemplate('');
         setText('');
       } else {
         toast.error(result.error || 'The text was not sent.');
       }
-      await loadMessages(false);
+      await loadMessages();
     } catch (error: any) {
       toast.error(error?.message || 'The text was not sent.');
     } finally {
@@ -156,7 +135,7 @@ const RepairTextCard: React.FC<RepairTextCardProps> = ({ repair, customer, loadi
         </CardTitle>
         <p className="text-sm text-gray-600">
           {status?.canSend && status.number
-            ? `Sent from the shop's number ${status.number}. Customers can reply YES or NO.`
+            ? `Sent from the shop's number ${status.number}.`
             : 'Send the customer a text about this repair.'}
         </p>
       </CardHeader>
@@ -245,33 +224,20 @@ const RepairTextCard: React.FC<RepairTextCardProps> = ({ repair, customer, loadi
           </Button>
         </div>
 
-        {conversation.messages.length > 0 && (
+        {messages.length > 0 && (
           <div className="border-t pt-4">
-            <div className="flex items-center justify-between mb-3">
-              <h4 className="font-medium">Texts for this repair</h4>
-              <Button variant="ghost" size="sm" onClick={refresh} disabled={refreshing} className="flex items-center gap-1">
-                <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
-                Refresh
-              </Button>
-            </div>
+            <h4 className="font-medium mb-3">Texts for this repair</h4>
             <div className="space-y-2">
-              {conversation.messages.map(message =>
-                message.direction === 'incoming' ? (
-                  <div key={message.id} className="p-3 rounded-lg bg-green-50 border border-green-200">
-                    <p className="text-sm font-semibold text-green-900">{smsReplyLabel(message)}</p>
-                    <p className="text-xs text-green-700 mt-1">{formatWhen(message.sentAt)}</p>
-                  </div>
-                ) : (
-                  <div key={message.id} className="p-3 rounded-lg bg-gray-50 border border-gray-200">
-                    <p className="text-sm text-gray-900 whitespace-pre-wrap">{message.text}</p>
-                    <p className={`text-xs mt-1 flex items-center gap-1 ${message.status === 'failed' ? 'text-red-600' : 'text-gray-500'}`}>
-                      <StatusIcon message={message} />
-                      {smsStatusLabel(message)} · {formatWhen(message.sentAt)}
-                      {message.senderName ? ` · ${message.senderName}` : ''}
-                    </p>
-                  </div>
-                ),
-              )}
+              {messages.map(message => (
+                <div key={message.id} className="p-3 rounded-lg bg-gray-50 border border-gray-200">
+                  <p className="text-sm text-gray-900 whitespace-pre-wrap">{message.text}</p>
+                  <p className={`text-xs mt-1 flex items-center gap-1 ${message.status === 'failed' ? 'text-red-600' : 'text-gray-500'}`}>
+                    <StatusIcon message={message} />
+                    {smsStatusLabel(message)} · {formatWhen(message.sentAt)}
+                    {message.senderName ? ` · ${message.senderName}` : ''}
+                  </p>
+                </div>
+              ))}
             </div>
           </div>
         )}

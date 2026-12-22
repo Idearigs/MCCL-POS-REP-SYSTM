@@ -10,7 +10,7 @@ import {
   fillSavedTemplate,
   repairReference,
 } from '@/utils/repairMessages';
-import { smsReplyLabel, smsStatusLabel } from '@/services/smsService';
+import { smsStatusLabel } from '@/services/smsService';
 
 const api = vi.hoisted(() => ({
   getStatus: vi.fn(),
@@ -50,7 +50,7 @@ import RepairTextCard from '@/components/repair/RepairTextCard';
 
 const repair = { id: 'r1', rmaId: 'A-1042', repairNumber: 'REP-202612-0007', itemDescription: 'gold ring' };
 const customer = { id: 'c1', firstName: 'Grace', lastName: 'Hill', phone: '07700 900123' };
-const ready = { state: 'ready', canSend: true, number: '+447908000000', shopName: 'Test', message: null };
+const ready = { canSend: true, number: '+447908000000', message: null };
 
 const pick = (value: string) =>
   fireEvent.change(screen.getByLabelText('Message Template'), { target: { value } });
@@ -59,8 +59,8 @@ const sendButton = () => screen.getByRole('button', { name: /Send Text to Custom
 beforeEach(() => {
   vi.clearAllMocks();
   api.getStatus.mockResolvedValue(ready);
-  api.getRepairMessages.mockResolvedValue({ messages: [], optedOut: false });
-  api.send.mockResolvedValue({ success: true, queued: false, messageId: 'm1' });
+  api.getRepairMessages.mockResolvedValue({ messages: [] });
+  api.send.mockResolvedValue({ success: true, messageId: 'm1' });
 });
 
 describe('repair reference in a text', () => {
@@ -83,19 +83,12 @@ describe('repair reference in a text', () => {
 });
 
 describe('labels', () => {
-  it('shows delivery in plain words', () => {
-    const base = { id: 'm', direction: 'outgoing', text: 't', senderName: null, sentAt: '', reply: null, repairId: null } as const;
-    expect(smsStatusLabel({ ...base, status: null, statusDetail: null })).toBe('Waiting to send');
-    expect(smsStatusLabel({ ...base, status: 'delivered', statusDetail: null })).toBe('Delivered');
-    expect(smsStatusLabel({ ...base, status: 'failed', statusDetail: 'The customer replied STOP' })).toBe(
-      'Not sent: The customer replied STOP',
+  it('shows the result in plain words', () => {
+    const base = { id: 'm', text: 't', senderName: null, sentAt: '', repairId: null } as const;
+    expect(smsStatusLabel({ ...base, status: 'sent', statusDetail: null })).toBe('Sent');
+    expect(smsStatusLabel({ ...base, status: 'failed', statusDetail: 'The text account is out of credit.' })).toBe(
+      'Not sent: The text account is out of credit.',
     );
-  });
-
-  it('shows the stored reply, not a guess from the text', () => {
-    const base = { id: 'm', direction: 'incoming', senderName: null, sentAt: '', status: null, statusDetail: null, repairId: null } as const;
-    expect(smsReplyLabel({ ...base, text: 'no thanks', reply: 'yes' })).toBe('Replied YES');
-    expect(smsReplyLabel({ ...base, text: 'Can I come Friday?', reply: 'other' })).toBe('Replied: Can I come Friday?');
   });
 });
 
@@ -131,12 +124,9 @@ describe('RepairTextCard', () => {
   });
 
   it('blocks sending and says why when texts are not set up', async () => {
-    api.getStatus.mockResolvedValue({
-      state: 'not_connected', canSend: false, number: null, shopName: null,
-      message: "Texts aren't set up for this shop. Ask Truedesk.",
-    });
+    api.getStatus.mockResolvedValue({ canSend: false, number: null, message: "Texts aren't set up. Ask Truedesk." });
     render(<RepairTextCard repair={repair} customer={customer} />);
-    expect(await screen.findByText("Texts aren't set up for this shop. Ask Truedesk.")).toBeInTheDocument();
+    expect(await screen.findByText("Texts aren't set up. Ask Truedesk.")).toBeInTheDocument();
     pick('readyForCollection');
     expect(sendButton()).toBeDisabled();
   });
@@ -150,18 +140,27 @@ describe('RepairTextCard', () => {
     expect(sendButton()).toBeDisabled();
   });
 
-  it('shows delivery and the customer reply, and blocks a customer who replied STOP', async () => {
+  it('lists the texts already sent for the repair, with the reason for one that failed', async () => {
     api.getRepairMessages.mockResolvedValue({
-      optedOut: true,
       messages: [
-        { id: 'm1', direction: 'outgoing', text: 'Ready to collect. A-1042', senderName: 'Rachel', sentAt: '2026-12-22T14:05:00Z', status: 'delivered', statusDetail: null, reply: null, repairId: 'r1' },
-        { id: 'm2', direction: 'incoming', text: 'YES', senderName: null, sentAt: '2026-12-22T14:09:00Z', status: null, statusDetail: null, reply: 'yes', repairId: null },
+        { id: 'm1', text: 'Ready to collect. A-1042', senderName: 'Rachel', sentAt: '2026-12-22T14:05:00Z', status: 'sent', statusDetail: null, repairId: 'r1' },
+        { id: 'm2', text: 'Second try', senderName: 'Rachel', sentAt: '2026-12-22T14:09:00Z', status: 'failed', statusDetail: 'The text account is out of credit.', repairId: 'r1' },
       ],
     });
     render(<RepairTextCard repair={repair} customer={customer} />);
-    expect(await screen.findByText('Replied YES')).toBeInTheDocument();
-    expect(screen.getByText(/Delivered/)).toBeInTheDocument();
-    expect(screen.getByText(/replied STOP/)).toBeInTheDocument();
-    expect(sendButton()).toBeDisabled();
+    expect(await screen.findByText('Ready to collect. A-1042')).toBeInTheDocument();
+    expect(screen.getByText(/^Sent ·/)).toBeInTheDocument();
+    expect(screen.getByText(/Not sent: The text account is out of credit\./)).toBeInTheDocument();
+  });
+
+  it('says so when a text is refused, and keeps the message to try again', async () => {
+    api.send.mockResolvedValue({ success: false, error: 'The text account is out of credit.' });
+    render(<RepairTextCard repair={repair} customer={customer} />);
+    await waitFor(() => expect(api.getStatus).toHaveBeenCalled());
+    pick('readyForCollection');
+    await waitFor(() => expect(sendButton()).not.toBeDisabled());
+    fireEvent.click(sendButton());
+    await waitFor(() => expect(api.send).toHaveBeenCalled());
+    expect((screen.getByLabelText('Message Content') as HTMLTextAreaElement).value).toContain('A-1042');
   });
 });
