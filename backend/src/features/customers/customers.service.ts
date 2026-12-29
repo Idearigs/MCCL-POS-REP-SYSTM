@@ -49,6 +49,17 @@ export class CustomersService {
         }
       }
 
+      // There must be some way to reach the customer.
+      if (
+        !createCustomerDto.phone?.trim() &&
+        !createCustomerDto.landline?.trim() &&
+        !createCustomerDto.email?.trim()
+      ) {
+        throw new BadRequestException(
+          'Enter a mobile number, a landline or an email for the customer',
+        );
+      }
+
       // GDPR compliance check
       if (!createCustomerDto.dataProcessingConsent) {
         throw new BadRequestException(
@@ -60,6 +71,8 @@ export class CustomersService {
         data: {
           id: generateId(),
           ...createCustomerDto,
+          // The mobile number is stored as '' when the customer has none.
+          phone: createCustomerDto.phone?.trim() ?? '',
           tenantId,
           updatedAt: new Date(),
           consentDate: createCustomerDto.dataProcessingConsent
@@ -127,6 +140,8 @@ export class CustomersService {
             { lastName: { contains: search, mode: 'insensitive' } },
             { email: { contains: search, mode: 'insensitive' } },
             { phone: { contains: search } },
+            { landline: { contains: search } },
+            { postalCode: { contains: search, mode: 'insensitive' } },
           ],
         }),
       };
@@ -629,6 +644,9 @@ export class CustomersService {
       lastName: customer.lastName,
       email: customer.email,
       phone: customer.phone,
+      title: customer.title ?? undefined,
+      landline: customer.landline ?? undefined,
+      houseNumber: customer.houseNumber ?? undefined,
       address: customer.address,
       city: customer.city,
       postalCode: customer.postalCode,

@@ -8,8 +8,11 @@ export interface Customer {
   lastName?: string;
   name?: string; // For backward compatibility
   email?: string;
-  phone?: string;
-  address?: string;
+  phone?: string; // the mobile number
+  title?: string;
+  landline?: string;
+  houseNumber?: string;
+  address?: string; // the street name
   city?: string;
   postalCode?: string; // Backend uses postalCode, not zipCode
   country?: string;

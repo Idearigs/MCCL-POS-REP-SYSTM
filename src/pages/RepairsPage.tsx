@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Search, Filter, Plus, Trash2, Settings, ChevronLeft, ChevronRight, QrCode, X } from 'lucide-react';
 import QRCode from 'react-qr-code';
 import RepairsTable from '@/components/repair/RepairsTable';
+import { toCustomerPayload } from '@/utils/customerDetails';
 import NewRepairJobForm from '@/components/repair/NewRepairJobForm';
 import RepairDetailModal from '@/components/repair/RepairDetailModal';
 import RepairMessagesSettings from '@/components/repair/RepairMessagesSettings';
@@ -334,27 +335,11 @@ const RepairsPage: React.FC = () => {
           customer = formData.selectedCustomer;
           customerId = customer.id;
           console.log('Using existing customer:', customer);
-        } else if (formData.customerName && (formData.phoneNumber || formData.email)) {
-          const nameParts = formData.customerName.trim().split(' ');
-          const firstName = nameParts[0] || '';
-          const lastName = nameParts.slice(1).join(' ') || 'Customer';
-          
-          const customerData: any = {
-            firstName,
-            lastName,
-            phone: formData.phoneNumber || '',
-            email: formData.email || undefined,
-            notes: 'Created for repair job',
-            dataProcessingConsent: true,
-            marketingEmail: false,
-            marketingSms: false,
-            marketingPhone: false
-          };
-          
-          console.log('Creating new customer:', customerData);
-          customer = await customerService.createCustomer(customerData);
+        } else if (formData.newCustomer) {
+          customer = await customerService.createCustomer(
+            toCustomerPayload(formData.newCustomer, 'Created for repair job') as any,
+          );
           customerId = customer.id;
-          console.log('New customer created:', customer);
           toast.success('Customer ' + formData.customerName + ' created');
         } else {
           throw new Error('Customer information is required for repair job');

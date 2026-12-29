@@ -27,6 +27,16 @@ import {
 } from './dto/repair.dto';
 import { PaginatedResponseDto } from '../../shared/dto/pagination.dto';
 
+/** How long a repair is given by default. */
+export const DEFAULT_REPAIR_DAYS = 14;
+
+/** The due date for a repair booked in now: 14 days later. */
+export function defaultRepairDueDate(from: Date = new Date()): Date {
+  const due = new Date(from);
+  due.setDate(due.getDate() + DEFAULT_REPAIR_DAYS);
+  return due;
+}
+
 @Injectable()
 export class RepairsService {
   private readonly logger = new Logger(RepairsService.name);
@@ -100,9 +110,10 @@ export class RepairsService {
                 issueDescription: createRepairDto.problemDescription,
                 estimatedCost:
                   totalEstimatedCost || createRepairDto.estimatedCost || 0,
+                // Due 14 days after it is booked in, unless a date was chosen.
                 estimatedDueDate: createRepairDto.expectedCompletionDate
                   ? new Date(createRepairDto.expectedCompletionDate)
-                  : null,
+                  : defaultRepairDueDate(),
                 customerNotes: createRepairDto.customerInstructions,
                 internalNotes: combinedNotes,
                 isInsuranceClaim: Boolean(createRepairDto.insuranceValue),
@@ -195,6 +206,9 @@ export class RepairsService {
               { firstName: { contains: queryDto.search, mode: 'insensitive' } },
               { lastName: { contains: queryDto.search, mode: 'insensitive' } },
               { phone: { contains: queryDto.search, mode: 'insensitive' } },
+              {
+                landline: { contains: queryDto.search, mode: 'insensitive' },
+              },
               { email: { contains: queryDto.search, mode: 'insensitive' } },
             ],
           },
