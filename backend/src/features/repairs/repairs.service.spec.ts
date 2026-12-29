@@ -406,6 +406,18 @@ describe('RepairsService', () => {
       );
     });
 
+    it('finds repairs by a phone number typed in any format', async () => {
+      mockPrismaService.$queryRaw.mockResolvedValueOnce([{ id: 'customer-9' }]);
+      mockRepairsRepository.findMany.mockResolvedValue([]);
+      mockRepairsRepository.count.mockResolvedValue(0);
+
+      await service.findAll({ search: '07700 900123' } as any, 'tenant-001');
+
+      const where = mockRepairsRepository.findMany.mock.calls.at(-1)[0].where;
+      expect(where.OR).toContainEqual({ customerId: { in: ['customer-9'] } });
+      expect(where.tenantId).toBe('tenant-001');
+    });
+
     it('should default page to 1 and limit to 20', async () => {
       mockRepairsRepository.findMany.mockResolvedValue([]);
       mockRepairsRepository.count.mockResolvedValue(0);

@@ -19,6 +19,18 @@ import {
 import { PaginatedResponseDto } from '../../shared/dto/pagination.dto';
 
 /**
+ * The digits to look for when the search is a phone number, without the +44
+ * or leading 0, so "07700 900123", "07700900123" and "+44 7700 900123" all
+ * find the same customer. Null when the search is not a phone number.
+ */
+export function phoneSearchDigits(search: string | undefined): string | null {
+  const text = (search ?? '').trim();
+  if (!text || !/^[\d\s+()-]+$/.test(text)) return null;
+  const digits = text.replace(/\D/g, '').replace(/^44/, '').replace(/^0/, '');
+  return digits.length >= 3 ? digits : null;
+}
+
+/**
  * Find customers by anything staff might type: a first name, a surname, both
  * together ("grace hill"), a mobile or landline with or without spaces, an
  * email or a postcode. Every word typed must match something.
@@ -29,18 +41,8 @@ export function customerSearchWhere(
   const text = (search ?? '').trim();
   if (!text) return {};
 
-  // A phone number typed with spaces or +44 is matched on its digits.
-  if (/^[\d\s+()-]+$/.test(text)) {
-    const digits = text.replace(/\D/g, '');
-    const national = digits.startsWith('44') ? `0${digits.slice(2)}` : digits;
-    const forms = [...new Set([text, digits, national].filter(Boolean))];
-    return {
-      OR: forms.flatMap((form) => [
-        { phone: { contains: form } },
-        { landline: { contains: form } },
-      ]),
-    };
-  }
+  // A phone number is matched on its digits by the caller (see phoneSearchDigits).
+  if (phoneSearchDigits(text)) return {};
 
   return {
     AND: text.split(/\s+/).map((word) => ({
@@ -165,6 +167,8 @@ export class CustomersService {
 
       const skip = (page - 1) * limit;
 
+      const phoneDigits = phoneSearchDigits(search);
+
       // Build where clause
       const where: Prisma.customersWhereInput = {
         tenantId,
@@ -173,6 +177,17 @@ export class CustomersService {
         ...(isMonthlyPayer !== undefined && { isMonthlyPayer }),
         ...(preferredContact && { preferredContact }),
         ...customerSearchWhere(search),
+        // A phone number is matched on its digits, however it was saved.
+        ...(phoneDigits
+          ? {
+              id: {
+                in: await this.customerRepo.findIdsByPhoneDigits(
+                  tenantId,
+                  phoneDigits,
+                ),
+              },
+            }
+          : {}),
       };
 
       // Check cache first (temporarily disabled for debugging - TODO: re-enable after fixing cache invalidation)
