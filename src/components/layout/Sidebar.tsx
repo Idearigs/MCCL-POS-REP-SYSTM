@@ -16,7 +16,7 @@ import {
 import {
   Package, FileText, User, Settings, Calendar, Tag, Search, Database,
   LogOut, CreditCard, History, TrendingUp, Users, ClipboardCheck,
-  UserCog, Calculator, DollarSign, Wallet, ChevronDown, ChevronRight,
+  UserCog, Calculator, DollarSign, Wallet, Banknote, ChevronDown, ChevronRight,
   ShoppingCart, Wrench, Briefcase, Cog, Clock, Brain, Server, CheckSquare,
   UserSquare2, LayoutDashboard, Gift,
 } from 'lucide-react';
@@ -72,6 +72,7 @@ const navigationCategories: NavigationCategory[] = [
     items: [
       { title: 'Cashiers',    path: '/cashiers',     icon: Users,          permissionKey: 'cashiers',    featureKey: 'cashiers'    },
       { title: 'Repair Jobs', path: '/repairs',      icon: FileText,       permissionKey: 'repairs',     featureKey: 'repairs'     },
+      { title: 'Instalments', path: '/instalments',  icon: Banknote,       permissionKey: 'repairs',     featureKey: 'repairs'     },
       { title: 'Stock Taking',path: '/stock-taking', icon: ClipboardCheck, permissionKey: 'stockTaking', featureKey: 'stock_taking'},
     ]
   },

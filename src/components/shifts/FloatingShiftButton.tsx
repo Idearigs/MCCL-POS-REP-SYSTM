@@ -5,6 +5,7 @@ import { shiftService, Shift } from '@/services/shiftService';
 import CloseShiftDialog from './CloseShiftDialog';
 import CashMovementDialog from './CashMovementDialog';
 import { toast } from '@/hooks/use-toast';
+import { useFormInUse } from '@/hooks/useFormInUse';
 
 const STORAGE_KEY = 'floatingShiftButtonPosition';
 
@@ -16,6 +17,13 @@ const FloatingShiftButton: React.FC = () => {
   const [isCashMovementDialogOpen, setIsCashMovementDialogOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isInQuickPOS, setIsInQuickPOS] = useState(false);
+  // The button floats above the page, so it steps aside while a pop-up form
+  // is open or someone is typing in a form.
+  const formInUse = useFormInUse();
+
+  useEffect(() => {
+    if (formInUse) setIsExpanded(false);
+  }, [formInUse]);
 
   // Draggable state
   const [position, setPosition] = useState(() => {
@@ -233,7 +241,10 @@ const FloatingShiftButton: React.FC = () => {
       {/* Floating Action Button Container - Draggable */}
       <div
         ref={buttonRef}
-        className={`fixed z-[100] flex flex-col gap-3 select-none ${
+        aria-hidden={formInUse}
+        className={`fixed z-40 flex flex-col gap-3 select-none transition-opacity duration-150 ${
+          formInUse ? 'opacity-0 pointer-events-none' : 'opacity-100'
+        } ${
           dropdownGoesUp ? 'flex-col-reverse' : 'flex-col'
         } ${isOnRight ? 'items-end' : 'items-start'}`}
         style={{

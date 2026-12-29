@@ -29,6 +29,21 @@ import { format } from 'date-fns';
 import { toast } from 'sonner';
 import { customerService } from '@/services/customerService';
 import type { Customer } from '@/types/customer';
+import CustomerDetailsFields from '@/components/customers/CustomerDetailsFields';
+import {
+  CustomerDetails,
+  customerDetailsErrors,
+  customerFullName,
+  emptyCustomerDetails,
+} from '@/utils/customerDetails';
+
+/** A repair is due 14 days after it is booked in, unless the date is changed. */
+export const DEFAULT_REPAIR_DAYS = 14;
+export const defaultRepairDueDate = (from: Date = new Date()): Date => {
+  const due = new Date(from);
+  due.setDate(due.getDate() + DEFAULT_REPAIR_DAYS);
+  return due;
+};
 
 interface NewRepairJobFormProps {
   onSubmit: (repairJob: {
@@ -42,6 +57,8 @@ interface NewRepairJobFormProps {
     images: File[];
     customerId?: string;
     selectedCustomer?: Customer;
+    /** The details typed for a new customer (when none was picked). */
+    newCustomer?: CustomerDetails;
     repairId?: string;
   }) => void;
   onCancel: () => void;
@@ -61,7 +78,9 @@ const NewRepairJobForm: React.FC<NewRepairJobFormProps> = ({ onSubmit, onCancel,
   const [email, setEmail] = useState('');
   const [itemDescription, setItemDescription] = useState('');
   const [estimatedPrice, setEstimatedPrice] = useState('');
-  const [dueDate, setDueDate] = useState<Date | undefined>(undefined);
+  const [dueDate, setDueDate] = useState<Date | undefined>(() => defaultRepairDueDate());
+  const [details, setDetails] = useState<CustomerDetails>(emptyCustomerDetails);
+  const [detailErrors, setDetailErrors] = useState<ReturnType<typeof customerDetailsErrors>>({});
   const [notes, setNotes] = useState('');
   const [repairId, setRepairId] = useState('');
   const [images, setImages] = useState<File[]>([]);
@@ -175,12 +194,14 @@ const NewRepairJobForm: React.FC<NewRepairJobFormProps> = ({ onSubmit, onCancel,
     const newErrors: Record<string, string> = {};
     
     // Customer validation
-    if (!selectedCustomer && !customerName.trim()) {
-      newErrors.customerName = 'Customer selection or name is required';
+    if (!selectedCustomer && !isNewCustomer) {
+      newErrors.customerName = 'Choose a customer or add a new one';
     }
-    
-    if (!selectedCustomer && phoneNumber.trim() === '' && email.trim() === '') {
-      newErrors.contact = 'At least one contact method (phone or email) is required for new customers';
+
+    const customerErrors = !selectedCustomer && isNewCustomer ? customerDetailsErrors(details) : {};
+    setDetailErrors(customerErrors);
+    if (Object.keys(customerErrors).length > 0) {
+      newErrors.customerDetails = 'Check the customer details';
     }
     
     if (!itemDescription.trim()) {
@@ -210,10 +231,12 @@ const NewRepairJobForm: React.FC<NewRepairJobFormProps> = ({ onSubmit, onCancel,
     e.preventDefault();
     
     if (validateForm()) {
+      const addingCustomer = !selectedCustomer && isNewCustomer;
       onSubmit({
-        customerName,
-        phoneNumber,
-        email,
+        customerName: addingCustomer ? customerFullName({ firstName: details.firstName, lastName: details.surname }) : customerName,
+        phoneNumber: addingCustomer ? details.mobile.trim() || details.landline.trim() : phoneNumber,
+        email: addingCustomer ? details.email.trim() : email,
+        newCustomer: addingCustomer ? details : undefined,
         itemDescription,
         estimatedPrice,
         dueDate: dueDate ? format(dueDate, 'yyyy-MM-dd') : '',
@@ -355,48 +378,15 @@ const NewRepairJobForm: React.FC<NewRepairJobFormProps> = ({ onSubmit, onCancel,
                   </div>
                 ) : (
                   // New customer form
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div className="space-y-2">
-                      <Label htmlFor="customerName">Customer Name *</Label>
-                      <Input
-                        id="customerName"
-                        value={customerName}
-                        onChange={(e) => setCustomerName(e.target.value)}
-                        className={errors.customerName ? 'border-red-500' : ''}
-                        placeholder="Enter full name"
-                      />
-                      {errors.customerName && (
-                        <p className="text-xs text-red-500">{errors.customerName}</p>
-                      )}
-                    </div>
-                    
-                    <div className="space-y-2">
-                      <Label htmlFor="phoneNumber">Phone Number</Label>
-                      <Input
-                        id="phoneNumber"
-                        value={phoneNumber}
-                        onChange={(e) => setPhoneNumber(e.target.value)}
-                        className={errors.contact ? 'border-red-500' : ''}
-                        placeholder="Enter phone number"
-                      />
-                    </div>
-                    
-                    <div className="space-y-2 sm:col-span-2">
-                      <Label htmlFor="email">Email</Label>
-                      <Input
-                        id="email"
-                        type="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        className={errors.contact ? 'border-red-500' : ''}
-                        placeholder="Enter email address"
-                      />
-                      {errors.contact && (
-                        <p className="text-xs text-red-500">{errors.contact}</p>
-                      )}
-                    </div>
+                  <div className="space-y-4">
+                    <CustomerDetailsFields
+                      value={details}
+                      onChange={setDetails}
+                      errors={detailErrors}
+                      idPrefix="new-repair-customer"
+                    />
 
-                    <div className="sm:col-span-2">
+                    <div>
                       <Button
                         type="button"
                         variant="outline"
@@ -448,6 +438,9 @@ const NewRepairJobForm: React.FC<NewRepairJobFormProps> = ({ onSubmit, onCancel,
               {errors.dueDate && (
                 <p className="text-xs text-red-500">{errors.dueDate}</p>
               )}
+              <p className="text-xs text-muted-foreground">
+                Set to {DEFAULT_REPAIR_DAYS} days from today. Change it if needed.
+              </p>
             </div>
           </div>
           

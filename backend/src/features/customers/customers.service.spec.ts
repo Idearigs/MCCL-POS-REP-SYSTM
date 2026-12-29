@@ -170,6 +170,68 @@ describe('CustomersService', () => {
       expect(result).toHaveProperty('firstName', 'Bob');
       expect(mockCustomersRepository.create).toHaveBeenCalled();
     });
+
+    it('saves the title, landline and house number, and returns them', async () => {
+      mockCustomersRepository.findFirst.mockResolvedValue(null);
+      mockCustomersRepository.create.mockImplementation(({ data }: any) =>
+        Promise.resolve({ ...mockCustomer, ...data }),
+      );
+
+      const result = await service.create(
+        {
+          ...createDto,
+          title: 'Mrs',
+          landline: '0115 496 0000',
+          houseNumber: '12',
+          address: 'High Road',
+          postalCode: 'NG9 2JQ',
+        } as CreateCustomerDto,
+        'tenant-001',
+      );
+
+      expect(result).toMatchObject({
+        title: 'Mrs',
+        landline: '0115 496 0000',
+        houseNumber: '12',
+        address: 'High Road',
+        postalCode: 'NG9 2JQ',
+      });
+    });
+
+    it('accepts a customer with only a landline, storing an empty mobile', async () => {
+      mockCustomersRepository.findFirst.mockResolvedValue(null);
+      mockCustomersRepository.create.mockImplementation(({ data }: any) =>
+        Promise.resolve({ ...mockCustomer, ...data }),
+      );
+
+      await service.create(
+        {
+          firstName: 'Ann',
+          lastName: 'Lee',
+          landline: '0115 496 0000',
+          dataProcessingConsent: true,
+        } as CreateCustomerDto,
+        'tenant-001',
+      );
+
+      const data = mockCustomersRepository.create.mock.calls.at(-1)[0].data;
+      expect(data.phone).toBe('');
+      expect(data.landline).toBe('0115 496 0000');
+    });
+
+    it('refuses a customer with no mobile, landline or email', async () => {
+      mockCustomersRepository.findFirst.mockResolvedValue(null);
+      await expect(
+        service.create(
+          {
+            firstName: 'Ann',
+            lastName: 'Lee',
+            dataProcessingConsent: true,
+          } as CreateCustomerDto,
+          'tenant-001',
+        ),
+      ).rejects.toThrow(/mobile number, a landline or an email/);
+    });
   });
 
   // ────────────────────────────────────────────────────────────────────────────

@@ -90,6 +90,7 @@ import { repairService, Repair } from '@/services/repairService';
 import { salesService, CreateSaleData, Sale } from '@/services/salesService';
 import { shiftService } from '@/services/shiftService';
 import { customerService } from '@/services/customerService';
+import { toCustomerPayload } from '@/utils/customerDetails';
 import { productService } from '@/services/productService';
 import { giftCardService } from '@/services/giftCardService';
 import { useSettings } from '@/contexts/SettingsContext';
@@ -1082,17 +1083,21 @@ const TileBasedPOS: React.FC<TileBasedPOSProps> = ({ onClose }) => {
       // Create customer if not selected from existing
       if (!customerId) {
         const nameParts = formData.customerName.trim().split(' ');
-        const customer = await customerService.createCustomer({
-          firstName: nameParts[0] || '',
-          lastName: nameParts.slice(1).join(' ') || 'Customer',
-          phone: formData.phoneNumber || '',
-          email: formData.email || undefined,
-          notes: 'Created via POS repair quick-add',
-          dataProcessingConsent: true,
-          marketingEmail: false,
-          marketingSms: false,
-          marketingPhone: false,
-        });
+        const customer = await customerService.createCustomer(
+          formData.newCustomer
+            ? (toCustomerPayload(formData.newCustomer, 'Created via POS repair quick-add') as any)
+            : {
+                firstName: nameParts[0] || '',
+                lastName: nameParts.slice(1).join(' ') || 'Customer',
+                phone: formData.phoneNumber || '',
+                email: formData.email || undefined,
+                notes: 'Created via POS repair quick-add',
+                dataProcessingConsent: true,
+                marketingEmail: false,
+                marketingSms: false,
+                marketingPhone: false,
+              },
+        );
         customerId = customer.id;
       }
 

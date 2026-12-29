@@ -170,6 +170,39 @@ describe('RepairsService', () => {
       expect(result).toHaveProperty('status', 'RECEIVED');
     });
 
+    it('sets the due date to 14 days after booking in when none is given', async () => {
+      mockPrismaService.customers.findFirst.mockResolvedValue(mockCustomer);
+      mockRepairsRepository.findFirst.mockResolvedValue(null);
+      mockRepairsRepository.create.mockResolvedValue(mockRepair);
+      const { expectedCompletionDate: _omit, ...withoutDate } =
+        createDto as any;
+
+      const before = Date.now();
+      await service.create(withoutDate, 'tenant-001', 'user-001');
+
+      const due: Date =
+        mockRepairsRepository.create.mock.calls.at(-1)[0].data.estimatedDueDate;
+      const days = (due.getTime() - before) / 86_400_000;
+      expect(days).toBeGreaterThan(13.9);
+      expect(days).toBeLessThan(14.1);
+    });
+
+    it('keeps a due date that was chosen by hand', async () => {
+      mockPrismaService.customers.findFirst.mockResolvedValue(mockCustomer);
+      mockRepairsRepository.findFirst.mockResolvedValue(null);
+      mockRepairsRepository.create.mockResolvedValue(mockRepair);
+
+      await service.create(
+        { ...(createDto as any), expectedCompletionDate: '2027-03-01' },
+        'tenant-001',
+        'user-001',
+      );
+
+      const due: Date =
+        mockRepairsRepository.create.mock.calls.at(-1)[0].data.estimatedDueDate;
+      expect(due.toISOString().slice(0, 10)).toBe('2027-03-01');
+    });
+
     it('should throw NotFoundException when customer does not exist', async () => {
       mockPrismaService.customers.findFirst.mockResolvedValue(null);
 

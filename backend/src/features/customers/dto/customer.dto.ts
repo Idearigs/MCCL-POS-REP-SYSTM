@@ -9,6 +9,7 @@ import {
   IsEnum,
   IsDecimal,
   IsInt,
+  IsIn,
   MinLength,
   MaxLength,
   Min,
@@ -25,6 +26,9 @@ export enum ContactType {
   PHONE = 'PHONE',
   SMS = 'SMS',
 }
+
+/** Titles a customer can be given. */
+export const CUSTOMER_TITLES = ['Mr', 'Mrs', 'Miss', 'Ms', 'Dr'];
 
 export class CreateCustomerDto {
   @ApiProperty({
@@ -61,9 +65,31 @@ export class CreateCustomerDto {
     description: 'Customer phone number',
     example: '+44771234567',
   })
+  // The mobile number. May be empty when the customer only has a landline or
+  // an email; the service insists on at least one way to reach them.
+  @IsOptional()
   @IsString()
-  @MinLength(1, { message: 'Phone number is required' })
-  phone: string;
+  @MaxLength(30, { message: 'Mobile number must not exceed 30 characters' })
+  phone?: string;
+
+  @ApiPropertyOptional({ description: 'Title', enum: CUSTOMER_TITLES })
+  @IsOptional()
+  @IsIn(CUSTOMER_TITLES, {
+    message: 'Title must be one of Mr, Mrs, Miss, Ms or Dr',
+  })
+  title?: string;
+
+  @ApiPropertyOptional({ description: 'Landline number' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(30, { message: 'Landline number must not exceed 30 characters' })
+  landline?: string;
+
+  @ApiPropertyOptional({ description: 'House number or name' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(30, { message: 'House number must not exceed 30 characters' })
+  houseNumber?: string;
 
   @ApiPropertyOptional({
     description: 'Customer address',
@@ -307,6 +333,15 @@ export class CustomerResponseDto {
 
   @ApiProperty({ example: '+44771234567' })
   phone: string;
+
+  @ApiPropertyOptional({ description: 'Title (Mr, Mrs, Miss, Ms, Dr)' })
+  title?: string;
+
+  @ApiPropertyOptional({ description: 'Landline number' })
+  landline?: string;
+
+  @ApiPropertyOptional({ description: 'House number or name' })
+  houseNumber?: string;
 
   @ApiPropertyOptional({ example: '123 Main Street, London' })
   address?: string;

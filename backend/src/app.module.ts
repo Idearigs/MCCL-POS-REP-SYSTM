@@ -22,6 +22,7 @@ import {
   RepairsModule,
 } from './features';
 import { CalendarEventsModule } from './features/calendar-events/calendar-events.module';
+import { InstalmentsModule } from './features/instalments/instalments.module';
 import { PosTilesModule } from './features/pos-tiles/pos-tiles.module';
 import { StockTakingModule } from './features/stock-taking/stock-taking.module';
 import { FloatModule } from './features/float/float.module';
@@ -120,6 +121,7 @@ import { OpenAIModule } from './integrations/openai/openai.module';
     ProductsModule,
     SalesModule,
     RepairsModule,
+    InstalmentsModule,
     CalendarEventsModule,
     PosTilesModule,
     StockTakingModule,
