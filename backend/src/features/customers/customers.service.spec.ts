@@ -1,5 +1,9 @@
 import { NotFoundException } from '@nestjs/common';
-import { CustomersService, customerSearchWhere } from './customers.service';
+import {
+  CustomersService,
+  customerSearchWhere,
+  phoneSearchDigits,
+} from './customers.service';
 import { CustomersRepository } from './customers.repository';
 import { CacheService } from '../../core/cache/cache.service';
 import type {
@@ -36,6 +40,7 @@ const mockCustomer = {
 
 const mockCustomersRepository = {
   findMany: jest.fn(),
+  findIdsByPhoneDigits: jest.fn(),
   findFirst: jest.fn(),
   findUnique: jest.fn(),
   create: jest.fn(),
@@ -116,6 +121,43 @@ describe('CustomersService', () => {
     });
   });
 
+  describe('phone number search', () => {
+    it('reduces a number to the same digits however it is typed', () => {
+      expect(phoneSearchDigits('07700 900123')).toBe('7700900123');
+      expect(phoneSearchDigits('07700900123')).toBe('7700900123');
+      expect(phoneSearchDigits('+44 (0)7700 900-123')).toBe('7700900123');
+      expect(phoneSearchDigits('+44 7700 900123')).toBe('7700900123');
+      expect(phoneSearchDigits('0115 496')).toBe('115496');
+    });
+
+    it('is not used for names, or for one or two digits', () => {
+      expect(phoneSearchDigits('grace hill')).toBeNull();
+      expect(phoneSearchDigits('12')).toBeNull();
+      expect(phoneSearchDigits('')).toBeNull();
+    });
+
+    it('looks customers up by digits and lists only those', async () => {
+      mockCustomersRepository.findIdsByPhoneDigits.mockResolvedValue([
+        'cust-7',
+      ]);
+      mockCustomersRepository.findMany.mockResolvedValue([]);
+      mockCustomersRepository.count.mockResolvedValue(0);
+
+      await service.findAll(
+        { search: '07700900123' } as CustomerQueryDto,
+        'tenant-001',
+      );
+
+      expect(mockCustomersRepository.findIdsByPhoneDigits).toHaveBeenCalledWith(
+        'tenant-001',
+        '7700900123',
+      );
+      const where = mockCustomersRepository.findMany.mock.calls.at(-1)[0].where;
+      expect(where.id).toEqual({ in: ['cust-7'] });
+      expect(where.tenantId).toBe('tenant-001');
+    });
+  });
+
   describe('customerSearchWhere()', () => {
     const fieldsOf = (group: any): string[] =>
       group.OR.map((cond: any) => Object.keys(cond)[0]);
@@ -140,17 +182,8 @@ describe('CustomersService', () => {
       ]);
     });
 
-    it('finds a phone number however it is typed', () => {
-      const typed: any = customerSearchWhere('07700 900123');
-      expect(typed.OR).toContainEqual({ phone: { contains: '07700900123' } });
-      expect(typed.OR).toContainEqual({
-        landline: { contains: '07700900123' },
-      });
-
-      const international: any = customerSearchWhere('+44 7700 900123');
-      expect(international.OR).toContainEqual({
-        phone: { contains: '07700900123' },
-      });
+    it('leaves phone numbers to the digit search', () => {
+      expect(customerSearchWhere('07700 900123')).toEqual({});
     });
 
     it('adds nothing when the search is empty', () => {

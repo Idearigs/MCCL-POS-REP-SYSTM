@@ -26,6 +26,7 @@ import {
   RepairStatsDto,
 } from './dto/repair.dto';
 import { PaginatedResponseDto } from '../../shared/dto/pagination.dto';
+import { phoneSearchDigits } from '../customers/customers.service';
 
 /** How long a repair is given by default. */
 export const DEFAULT_REPAIR_DAYS = 14;
@@ -215,6 +216,25 @@ export class RepairsService {
         },
         { rmaId: { contains: queryDto.search, mode: 'insensitive' } },
       ];
+
+      // A phone number finds the customer's repairs however it was saved or
+      // typed (spaces, +44, leading 0).
+      const phoneDigits = phoneSearchDigits(queryDto.search);
+      if (phoneDigits) {
+        const pattern = `%${phoneDigits}%`;
+        const matches = await this.prismaService.$queryRaw<{ id: string }[]>`
+          SELECT id FROM customers
+          WHERE "tenantId" = ${tenantId}
+            AND (
+              regexp_replace(phone, '\\D', '', 'g') LIKE ${pattern}
+              OR regexp_replace(coalesce(landline, ''), '\\D', '', 'g') LIKE ${pattern}
+            )
+          LIMIT 500
+        `;
+        if (matches.length > 0) {
+          where.OR.push({ customerId: { in: matches.map((m) => m.id) } });
+        }
+      }
     }
 
     const [data, total] = await Promise.all([
