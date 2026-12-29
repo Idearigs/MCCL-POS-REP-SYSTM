@@ -61,7 +61,6 @@ export default function MobileAddRepair() {
 
   const [form, setForm] = useState(() => ({ ...emptyForm, dueDate: defaultDueDate() }));
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
-  const [customers, setCustomers] = useState<Customer[]>([]);
   const [customerResults, setCustomerResults] = useState<Customer[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -75,23 +74,30 @@ export default function MobileAddRepair() {
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
-  const fetchCustomers = () => {
-    customerService.getCustomers()
-      .then(r => setCustomers(Array.isArray(r) ? r : (r as any).data || []))
-      .catch(() => {});
+  // Customers are searched on the server (every customer, including one added
+  // a moment ago), not in a short list loaded when the page opened.
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchRequest = useRef(0);
+  const searchCustomers = (text: string) => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    const term = text.trim();
+    if (!term) {
+      setCustomerResults([]);
+      setShowDropdown(false);
+      return;
+    }
+    const request = ++searchRequest.current;
+    searchTimer.current = setTimeout(async () => {
+      try {
+        const found = await customerService.getCustomers(term, 1, 6);
+        if (request !== searchRequest.current) return;
+        setCustomerResults((Array.isArray(found) ? found : (found as any).data || []) as Customer[]);
+        setShowDropdown(true);
+      } catch {
+        if (request === searchRequest.current) setCustomerResults([]);
+      }
+    }, 300);
   };
-
-  // Initial load
-  useEffect(() => { fetchCustomers(); }, []);
-
-  // Re-fetch whenever the user navigates back to this page (tab becomes visible)
-  useEffect(() => {
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') fetchCustomers();
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, []);
 
   const set = (field: keyof typeof emptyForm) =>
     (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
@@ -106,19 +112,7 @@ export default function MobileAddRepair() {
         } else if (!selectedCustomer) {
           setForm(f => ({ ...f, customerName: val }));
         }
-        if (val.trim().length > 0) {
-          const q = val.toLowerCase();
-          setCustomerResults(
-            customers.filter(c =>
-              `${c.firstName} ${c.lastName}`.toLowerCase().includes(q) ||
-              (c.phone || '').includes(q) ||
-              (c.email || '').toLowerCase().includes(q)
-            ).slice(0, 6)
-          );
-          setShowDropdown(true);
-        } else {
-          setShowDropdown(false);
-        }
+        searchCustomers(val);
       }
     };
 
@@ -317,7 +311,7 @@ export default function MobileAddRepair() {
                   type="text"
                   value={form.customerSearch}
                   onChange={set('customerSearch')}
-                  onFocus={() => { fetchCustomers(); if (form.customerSearch.trim()) setShowDropdown(true); }}
+                  onFocus={() => { if (form.customerSearch.trim()) searchCustomers(form.customerSearch); }}
                   placeholder="Name, phone or email…"
                   className="flex-1 text-base text-gray-900 bg-transparent outline-none placeholder:text-gray-300"
                   autoComplete="off"

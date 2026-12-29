@@ -18,6 +18,44 @@ import {
 } from './dto/customer.dto';
 import { PaginatedResponseDto } from '../../shared/dto/pagination.dto';
 
+/**
+ * Find customers by anything staff might type: a first name, a surname, both
+ * together ("grace hill"), a mobile or landline with or without spaces, an
+ * email or a postcode. Every word typed must match something.
+ */
+export function customerSearchWhere(
+  search: string | undefined,
+): Prisma.customersWhereInput {
+  const text = (search ?? '').trim();
+  if (!text) return {};
+
+  // A phone number typed with spaces or +44 is matched on its digits.
+  if (/^[\d\s+()-]+$/.test(text)) {
+    const digits = text.replace(/\D/g, '');
+    const national = digits.startsWith('44') ? `0${digits.slice(2)}` : digits;
+    const forms = [...new Set([text, digits, national].filter(Boolean))];
+    return {
+      OR: forms.flatMap((form) => [
+        { phone: { contains: form } },
+        { landline: { contains: form } },
+      ]),
+    };
+  }
+
+  return {
+    AND: text.split(/\s+/).map((word) => ({
+      OR: [
+        { firstName: { contains: word, mode: 'insensitive' as const } },
+        { lastName: { contains: word, mode: 'insensitive' as const } },
+        { email: { contains: word, mode: 'insensitive' as const } },
+        { phone: { contains: word } },
+        { landline: { contains: word } },
+        { postalCode: { contains: word, mode: 'insensitive' as const } },
+      ],
+    })),
+  };
+}
+
 @Injectable()
 export class CustomersService {
   private readonly logger = new Logger(CustomersService.name);
@@ -134,16 +172,7 @@ export class CustomersService {
         ...(redFlag !== undefined && { redFlag }),
         ...(isMonthlyPayer !== undefined && { isMonthlyPayer }),
         ...(preferredContact && { preferredContact }),
-        ...(search && {
-          OR: [
-            { firstName: { contains: search, mode: 'insensitive' } },
-            { lastName: { contains: search, mode: 'insensitive' } },
-            { email: { contains: search, mode: 'insensitive' } },
-            { phone: { contains: search } },
-            { landline: { contains: search } },
-            { postalCode: { contains: search, mode: 'insensitive' } },
-          ],
-        }),
+        ...customerSearchWhere(search),
       };
 
       // Check cache first (temporarily disabled for debugging - TODO: re-enable after fixing cache invalidation)

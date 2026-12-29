@@ -11,18 +11,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-} from "@/components/ui/command";
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
-import { Calendar as CalendarIcon, X, Upload, Image as ImageIcon, AlertCircle, Search, UserPlus, Check, ChevronsUpDown } from 'lucide-react';
+import { Calendar as CalendarIcon, X, Upload, Image as ImageIcon, AlertCircle, Search } from 'lucide-react';
 import { Calendar } from '@/components/ui/calendar';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
@@ -30,6 +23,7 @@ import { toast } from 'sonner';
 import { customerService } from '@/services/customerService';
 import type { Customer } from '@/types/customer';
 import CustomerDetailsFields from '@/components/customers/CustomerDetailsFields';
+import CustomerSearchPicker from '@/components/customers/CustomerSearchPicker';
 import {
   CustomerDetails,
   customerDetailsErrors,
@@ -67,10 +61,7 @@ interface NewRepairJobFormProps {
 
 const NewRepairJobForm: React.FC<NewRepairJobFormProps> = ({ onSubmit, onCancel, onCreateCustomer }) => {
   // Customer selection state
-  const [customers, setCustomers] = useState<Customer[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
-  const [customerSearchOpen, setCustomerSearchOpen] = useState(false);
-  const [loadingCustomers, setLoadingCustomers] = useState(false);
   
   // Form state
   const [customerName, setCustomerName] = useState('');
@@ -91,24 +82,6 @@ const NewRepairJobForm: React.FC<NewRepairJobFormProps> = ({ onSubmit, onCancel,
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Load customers on component mount
-  useEffect(() => {
-    loadCustomers();
-  }, []);
-
-  // Load customers from backend
-  const loadCustomers = async () => {
-    try {
-      setLoadingCustomers(true);
-      const result = await customerService.getCustomers();
-      const customerList = Array.isArray(result) ? result : result.data || [];
-      setCustomers(customerList);
-    } catch (error) {
-      console.error('Failed to load customers:', error);
-      toast.error('Failed to load customers');
-    } finally {
-      setLoadingCustomers(false);
-    }
-  };
 
   // Handle customer selection
   const handleCustomerSelect = (customer: Customer) => {
@@ -117,7 +90,6 @@ const NewRepairJobForm: React.FC<NewRepairJobFormProps> = ({ onSubmit, onCancel,
     setPhoneNumber(customer.phone || '');
     setEmail(customer.email || '');
     setIsNewCustomer(false);
-    setCustomerSearchOpen(false);
     // Clear customer-related errors
     const newErrors = { ...errors };
     delete newErrors.customerName;
@@ -132,7 +104,6 @@ const NewRepairJobForm: React.FC<NewRepairJobFormProps> = ({ onSubmit, onCancel,
     setCustomerName('');
     setPhoneNumber('');
     setEmail('');
-    setCustomerSearchOpen(false);
     if (onCreateCustomer) {
       onCreateCustomer();
     } else {
@@ -265,87 +236,12 @@ const NewRepairJobForm: React.FC<NewRepairJobFormProps> = ({ onSubmit, onCancel,
             <Label>Customer *</Label>
             
             {!selectedCustomer && !isNewCustomer ? (
-              // Customer search/selection interface
-              <div className="space-y-3">
-                <Popover open={customerSearchOpen} onOpenChange={setCustomerSearchOpen}>
-                  <PopoverTrigger asChild>
-                    <Button
-                      variant="outline"
-                      role="combobox"
-                      aria-expanded={customerSearchOpen}
-                      className={cn(
-                        "w-full justify-between",
-                        errors.customerName && "border-red-500"
-                      )}
-                    >
-                      <div className="flex items-center">
-                        <Search className="mr-2 h-4 w-4" />
-                        Search existing customer...
-                      </div>
-                      <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-full p-0">
-                    <Command>
-                      <CommandInput placeholder="Search customers by name, phone, or email..." />
-                      <CommandEmpty>
-                        <div className="p-4 text-center">
-                          <p className="text-sm text-muted-foreground mb-2">No customers found.</p>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={handleNewCustomer}
-                            className="text-xs"
-                          >
-                            <UserPlus className="mr-1 h-3 w-3" />
-                            Create New Customer
-                          </Button>
-                        </div>
-                      </CommandEmpty>
-                      <CommandGroup>
-                        {loadingCustomers ? (
-                          <div className="p-4 text-center">
-                            <p className="text-sm text-muted-foreground">Loading customers...</p>
-                          </div>
-                        ) : (
-                          customers.map((customer) => (
-                            <CommandItem
-                              key={customer.id}
-                              value={`${customer.firstName} ${customer.lastName} ${customer.phone} ${customer.email}`}
-                              onSelect={() => handleCustomerSelect(customer)}
-                            >
-                              <div className="flex items-center justify-between w-full">
-                                <div>
-                                  <p className="font-medium">{customer.firstName} {customer.lastName}</p>
-                                  <p className="text-xs text-muted-foreground">
-                                    {customer.phone && `📞 ${customer.phone}`}
-                                    {customer.phone && customer.email && ' • '}
-                                    {customer.email && `✉️ ${customer.email}`}
-                                  </p>
-                                </div>
-                                <Check className="ml-2 h-4 w-4 opacity-0" />
-                              </div>
-                            </CommandItem>
-                          ))
-                        )}
-                      </CommandGroup>
-                    </Command>
-                  </PopoverContent>
-                </Popover>
-
-                <div className="flex justify-center">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={handleNewCustomer}
-                    className="text-xs text-muted-foreground hover:text-foreground"
-                  >
-                    <UserPlus className="mr-1 h-3 w-3" />
-                    Or create a new customer
-                  </Button>
-                </div>
-              </div>
+              // Search every customer on the server, or add a new one
+              <CustomerSearchPicker
+                onPick={customer => handleCustomerSelect(customer as unknown as Customer)}
+                onAddNew={handleNewCustomer}
+                error={errors.customerName}
+              />
             ) : (
               // Selected customer display or new customer form
               <div className="space-y-3">
@@ -355,7 +251,7 @@ const NewRepairJobForm: React.FC<NewRepairJobFormProps> = ({ onSubmit, onCancel,
                     <div className="flex items-center space-x-3">
                       <div className="w-10 h-10 bg-primary/10 rounded-full flex items-center justify-center">
                         <span className="text-sm font-semibold text-primary">
-                          {selectedCustomer.firstName[0]}{selectedCustomer.lastName[0]}
+                          {selectedCustomer.firstName?.[0] ?? ''}{selectedCustomer.lastName?.[0] ?? ''}
                         </span>
                       </div>
                       <div>
@@ -402,9 +298,6 @@ const NewRepairJobForm: React.FC<NewRepairJobFormProps> = ({ onSubmit, onCancel,
               </div>
             )}
 
-            {errors.customerName && !selectedCustomer && !isNewCustomer && (
-              <p className="text-xs text-red-500">{errors.customerName}</p>
-            )}
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

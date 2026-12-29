@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import CustomerDetailsFields from '@/components/customers/CustomerDetailsFields';
+import CustomerSearchPicker, { PickedCustomer } from '@/components/customers/CustomerSearchPicker';
 import { customerService } from '@/services/customerService';
 import { InstalmentPlan, PaymentMethod, instalmentService, money } from '@/services/instalmentService';
 import {
@@ -16,15 +17,6 @@ import {
   emptyCustomerDetails,
   toCustomerPayload,
 } from '@/utils/customerDetails';
-
-interface PickedCustomer {
-  id: string;
-  title?: string | null;
-  firstName?: string | null;
-  lastName?: string | null;
-  phone?: string | null;
-  landline?: string | null;
-}
 
 interface NewInstalmentDialogProps {
   open: boolean;
@@ -36,8 +28,6 @@ const amountOf = (text: string): number => Math.round(Number(text) * 100) / 100;
 
 /** Start an instalment record: who is buying, what, the price, the deposit and the agreed plan. */
 const NewInstalmentDialog: React.FC<NewInstalmentDialogProps> = ({ open, onClose, onCreated }) => {
-  const [search, setSearch] = useState('');
-  const [results, setResults] = useState<PickedCustomer[]>([]);
   const [customer, setCustomer] = useState<PickedCustomer | null>(null);
   const [addingCustomer, setAddingCustomer] = useState(false);
   const [details, setDetails] = useState<CustomerDetails>(emptyCustomerDetails);
@@ -50,33 +40,15 @@ const NewInstalmentDialog: React.FC<NewInstalmentDialogProps> = ({ open, onClose
   const [agreedPlan, setAgreedPlan] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
-  const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // A fresh form every time the window opens.
   useEffect(() => {
     if (!open) return;
-    setSearch(''); setResults([]); setCustomer(null); setAddingCustomer(false);
+    setCustomer(null); setAddingCustomer(false);
     setDetails(emptyCustomerDetails); setDetailErrors({});
     setItemDescription(''); setReference(''); setTotalPrice(''); setDeposit('');
     setDepositMethod('CASH'); setAgreedPlan(''); setErrors({});
   }, [open]);
-
-  const onSearch = (value: string) => {
-    setSearch(value);
-    if (debounce.current) clearTimeout(debounce.current);
-    if (value.trim().length < 2) {
-      setResults([]);
-      return;
-    }
-    debounce.current = setTimeout(async () => {
-      try {
-        const found = await customerService.getCustomers(value.trim(), 1, 8);
-        setResults((Array.isArray(found) ? found : found.data || []) as PickedCustomer[]);
-      } catch {
-        setResults([]);
-      }
-    }, 300);
-  };
 
   const total = amountOf(totalPrice);
   const dep = deposit.trim() ? amountOf(deposit) : 0;
@@ -160,36 +132,11 @@ const NewInstalmentDialog: React.FC<NewInstalmentDialogProps> = ({ open, onClose
                 </Button>
               </div>
             ) : (
-              <div className="space-y-2">
-                <Input
-                  aria-label="Search customers"
-                  type="search"
-                  placeholder="Search by name, phone or email…"
-                  value={search}
-                  onChange={event => onSearch(event.target.value)}
-                  className={errors.customer ? 'border-red-500' : ''}
-                />
-                {results.length > 0 && (
-                  <ul className="max-h-48 overflow-y-auto rounded-md border divide-y">
-                    {results.map(found => (
-                      <li key={found.id}>
-                        <button
-                          type="button"
-                          onClick={() => { setCustomer(found); setResults([]); setSearch(''); }}
-                          className="w-full px-3 py-2 text-left hover:bg-gray-50"
-                        >
-                          <span className="font-medium">{customerFullName(found)}</span>
-                          <span className="ml-2 text-sm text-muted-foreground">{found.phone || found.landline || ''}</span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <Button type="button" variant="outline" size="sm" onClick={() => setAddingCustomer(true)}>
-                  Add a new customer
-                </Button>
-                {errors.customer && <p className="text-xs text-red-500">{errors.customer}</p>}
-              </div>
+              <CustomerSearchPicker
+                onPick={setCustomer}
+                onAddNew={() => setAddingCustomer(true)}
+                error={errors.customer}
+              />
             )}
           </div>
 
