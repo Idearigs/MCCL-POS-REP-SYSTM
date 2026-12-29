@@ -12,6 +12,27 @@ import { PrismaService } from '../../core/prisma/prisma.service';
 export class CustomersRepository {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * IDs of customers whose mobile or landline contains these digits, ignoring
+   * spaces, brackets, dashes and the +44 / leading 0 in the stored number.
+   */
+  async findIdsByPhoneDigits(
+    tenantId: string,
+    digits: string,
+  ): Promise<string[]> {
+    const pattern = `%${digits}%`;
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT id FROM customers
+      WHERE "tenantId" = ${tenantId}
+        AND (
+          regexp_replace(phone, '\\D', '', 'g') LIKE ${pattern}
+          OR regexp_replace(coalesce(landline, ''), '\\D', '', 'g') LIKE ${pattern}
+        )
+      LIMIT 500
+    `;
+    return rows.map((row) => row.id);
+  }
+
   findFirst(args: Prisma.customersFindFirstArgs) {
     return this.prisma.customers.findFirst(args);
   }

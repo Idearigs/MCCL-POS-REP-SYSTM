@@ -23,6 +23,7 @@ import NotFound from "./pages/NotFound";
 import MainLayout from "./components/layout/MainLayout";
 import PointOfSale from "./pages/PointOfSale";
 import RepairsPage from "./pages/RepairsPage";
+import InstalmentsPage from "./pages/InstalmentsPage";
 import CustomersPage from "./pages/CustomersPage";
 import InventoryPage from "./pages/InventoryPage";
 import CalendarPage from "./pages/CalendarPage";
@@ -127,6 +128,16 @@ const App = () => (
                       <PrivateRoute>
                         <PermissionGuard permission="repairs">
                           <RepairsPage />
+                        </PermissionGuard>
+                      </PrivateRoute>
+                    }
+                  />
+                  <Route
+                    path="/instalments"
+                    element={
+                      <PrivateRoute>
+                        <PermissionGuard permission="repairs">
+                          <InstalmentsPage />
                         </PermissionGuard>
                       </PrivateRoute>
                     }

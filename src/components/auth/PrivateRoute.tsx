@@ -43,7 +43,7 @@ const PrivateRoute: React.FC<PrivateRouteProps> = ({ children }) => {
 
   // Role-based access control for STAFF users
   if (auth.user?.role === 'STAFF') {
-    const allowedPaths = ['/pos', '/sales', '/cash-up', '/shifts', '/repairs', '/customers', '/inventory', '/calendar', '/search', '/mobile'];
+    const allowedPaths = ['/pos', '/sales', '/cash-up', '/shifts', '/repairs', '/instalments', '/customers', '/inventory', '/calendar', '/search', '/mobile'];
     const currentPath = location.pathname;
 
     if (!allowedPaths.some(path => currentPath.startsWith(path))) {

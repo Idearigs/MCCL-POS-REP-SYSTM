@@ -18,6 +18,46 @@ import {
 } from './dto/customer.dto';
 import { PaginatedResponseDto } from '../../shared/dto/pagination.dto';
 
+/**
+ * The digits to look for when the search is a phone number, without the +44
+ * or leading 0, so "07700 900123", "07700900123" and "+44 7700 900123" all
+ * find the same customer. Null when the search is not a phone number.
+ */
+export function phoneSearchDigits(search: string | undefined): string | null {
+  const text = (search ?? '').trim();
+  if (!text || !/^[\d\s+()-]+$/.test(text)) return null;
+  const digits = text.replace(/\D/g, '').replace(/^44/, '').replace(/^0/, '');
+  return digits.length >= 3 ? digits : null;
+}
+
+/**
+ * Find customers by anything staff might type: a first name, a surname, both
+ * together ("grace hill"), a mobile or landline with or without spaces, an
+ * email or a postcode. Every word typed must match something.
+ */
+export function customerSearchWhere(
+  search: string | undefined,
+): Prisma.customersWhereInput {
+  const text = (search ?? '').trim();
+  if (!text) return {};
+
+  // A phone number is matched on its digits by the caller (see phoneSearchDigits).
+  if (phoneSearchDigits(text)) return {};
+
+  return {
+    AND: text.split(/\s+/).map((word) => ({
+      OR: [
+        { firstName: { contains: word, mode: 'insensitive' as const } },
+        { lastName: { contains: word, mode: 'insensitive' as const } },
+        { email: { contains: word, mode: 'insensitive' as const } },
+        { phone: { contains: word } },
+        { landline: { contains: word } },
+        { postalCode: { contains: word, mode: 'insensitive' as const } },
+      ],
+    })),
+  };
+}
+
 @Injectable()
 export class CustomersService {
   private readonly logger = new Logger(CustomersService.name);
@@ -49,6 +89,17 @@ export class CustomersService {
         }
       }
 
+      // There must be some way to reach the customer.
+      if (
+        !createCustomerDto.phone?.trim() &&
+        !createCustomerDto.landline?.trim() &&
+        !createCustomerDto.email?.trim()
+      ) {
+        throw new BadRequestException(
+          'Enter a mobile number, a landline or an email for the customer',
+        );
+      }
+
       // GDPR compliance check
       if (!createCustomerDto.dataProcessingConsent) {
         throw new BadRequestException(
@@ -60,6 +111,8 @@ export class CustomersService {
         data: {
           id: generateId(),
           ...createCustomerDto,
+          // The mobile number is stored as '' when the customer has none.
+          phone: createCustomerDto.phone?.trim() ?? '',
           tenantId,
           updatedAt: new Date(),
           consentDate: createCustomerDto.dataProcessingConsent
@@ -114,6 +167,8 @@ export class CustomersService {
 
       const skip = (page - 1) * limit;
 
+      const phoneDigits = phoneSearchDigits(search);
+
       // Build where clause
       const where: Prisma.customersWhereInput = {
         tenantId,
@@ -121,14 +176,18 @@ export class CustomersService {
         ...(redFlag !== undefined && { redFlag }),
         ...(isMonthlyPayer !== undefined && { isMonthlyPayer }),
         ...(preferredContact && { preferredContact }),
-        ...(search && {
-          OR: [
-            { firstName: { contains: search, mode: 'insensitive' } },
-            { lastName: { contains: search, mode: 'insensitive' } },
-            { email: { contains: search, mode: 'insensitive' } },
-            { phone: { contains: search } },
-          ],
-        }),
+        ...customerSearchWhere(search),
+        // A phone number is matched on its digits, however it was saved.
+        ...(phoneDigits
+          ? {
+              id: {
+                in: await this.customerRepo.findIdsByPhoneDigits(
+                  tenantId,
+                  phoneDigits,
+                ),
+              },
+            }
+          : {}),
       };
 
       // Check cache first (temporarily disabled for debugging - TODO: re-enable after fixing cache invalidation)
@@ -629,6 +688,9 @@ export class CustomersService {
       lastName: customer.lastName,
       email: customer.email,
       phone: customer.phone,
+      title: customer.title ?? undefined,
+      landline: customer.landline ?? undefined,
+      houseNumber: customer.houseNumber ?? undefined,
       address: customer.address,
       city: customer.city,
       postalCode: customer.postalCode,

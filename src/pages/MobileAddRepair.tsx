@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { repairService } from '@/services/repairService';
+import { CUSTOMER_TITLES, toCustomerPayload } from '@/utils/customerDetails';
 import { customerService } from '@/services/customerService';
 import {
   ArrowLeft, CheckCircle, Plus, RefreshCw,
@@ -28,6 +29,22 @@ const emptyForm = {
   estimatedPrice: '',
   dueDate: '',
   notes: '',
+  // New customer details
+  title: '',
+  firstName: '',
+  surname: '',
+  landline: '',
+  houseNumber: '',
+  street: '',
+  postcode: '',
+};
+
+/** A repair is due 14 days after it is booked in, unless the date is changed. */
+const defaultDueDate = (): string => {
+  const due = new Date();
+  due.setDate(due.getDate() + 14);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${due.getFullYear()}-${pad(due.getMonth() + 1)}-${pad(due.getDate())}`;
 };
 
 function generateRef(): string {
@@ -42,9 +59,8 @@ export default function MobileAddRepair() {
   const { user } = useAuth();
   const navigate = useNavigate();
 
-  const [form, setForm] = useState(emptyForm);
+  const [form, setForm] = useState(() => ({ ...emptyForm, dueDate: defaultDueDate() }));
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
-  const [customers, setCustomers] = useState<Customer[]>([]);
   const [customerResults, setCustomerResults] = useState<Customer[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -58,26 +74,33 @@ export default function MobileAddRepair() {
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
-  const fetchCustomers = () => {
-    customerService.getCustomers()
-      .then(r => setCustomers(Array.isArray(r) ? r : (r as any).data || []))
-      .catch(() => {});
+  // Customers are searched on the server (every customer, including one added
+  // a moment ago), not in a short list loaded when the page opened.
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchRequest = useRef(0);
+  const searchCustomers = (text: string) => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    const term = text.trim();
+    if (!term) {
+      setCustomerResults([]);
+      setShowDropdown(false);
+      return;
+    }
+    const request = ++searchRequest.current;
+    searchTimer.current = setTimeout(async () => {
+      try {
+        const found = await customerService.getCustomers(term, 1, 6);
+        if (request !== searchRequest.current) return;
+        setCustomerResults((Array.isArray(found) ? found : (found as any).data || []) as Customer[]);
+        setShowDropdown(true);
+      } catch {
+        if (request === searchRequest.current) setCustomerResults([]);
+      }
+    }, 300);
   };
 
-  // Initial load
-  useEffect(() => { fetchCustomers(); }, []);
-
-  // Re-fetch whenever the user navigates back to this page (tab becomes visible)
-  useEffect(() => {
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') fetchCustomers();
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, []);
-
   const set = (field: keyof typeof emptyForm) =>
-    (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
       const val = e.target.value;
       setForm(f => ({ ...f, [field]: val }));
       if (field === 'customerSearch') {
@@ -89,19 +112,7 @@ export default function MobileAddRepair() {
         } else if (!selectedCustomer) {
           setForm(f => ({ ...f, customerName: val }));
         }
-        if (val.trim().length > 0) {
-          const q = val.toLowerCase();
-          setCustomerResults(
-            customers.filter(c =>
-              `${c.firstName} ${c.lastName}`.toLowerCase().includes(q) ||
-              (c.phone || '').includes(q) ||
-              (c.email || '').toLowerCase().includes(q)
-            ).slice(0, 6)
-          );
-          setShowDropdown(true);
-        } else {
-          setShowDropdown(false);
-        }
+        searchCustomers(val);
       }
     };
 
@@ -145,8 +156,18 @@ export default function MobileAddRepair() {
     e.preventDefault();
     setError(null);
 
-    const name = form.customerName.trim() || form.customerSearch.trim();
-    if (!name && !selectedCustomer) return setError('Customer name or selection is required.');
+    // A name typed in the search box counts as the new customer's name when
+    // the first name and surname boxes were left empty.
+    const typed = (form.customerName.trim() || form.customerSearch.trim()).split(/\s+/).filter(Boolean);
+    const firstName = form.firstName.trim() || typed[0] || '';
+    const surname = form.surname.trim() || typed.slice(1).join(' ');
+    if (!selectedCustomer) {
+      if (!firstName) return setError('Choose a customer, or enter their first name and surname.');
+      if (!surname) return setError('Surname is required.');
+      if (!form.phone.trim() && !form.landline.trim() && !form.email.trim()) {
+        return setError('Enter a mobile number, a landline or an email.');
+      }
+    }
     if (!form.itemDescription.trim()) return setError('Item description is required.');
     if (!form.estimatedPrice || Number(form.estimatedPrice) < 0) return setError('Estimated price is required.');
     if (!form.dueDate) return setError('Due date is required.');
@@ -156,18 +177,22 @@ export default function MobileAddRepair() {
       let customerId = selectedCustomer?.id;
 
       if (!customerId) {
-        const parts = name.split(' ');
-        const newCustomer = await customerService.createCustomer({
-          firstName: parts[0] || '',
-          lastName: parts.slice(1).join(' ') || 'Customer',
-          phone: form.phone || '',
-          email: form.email || undefined,
-          notes: 'Created via mobile repair add',
-          dataProcessingConsent: true,
-          marketingEmail: false,
-          marketingSms: false,
-          marketingPhone: false,
-        });
+        const newCustomer = await customerService.createCustomer(
+          toCustomerPayload(
+            {
+              title: form.title,
+              firstName,
+              surname,
+              mobile: form.phone,
+              landline: form.landline,
+              email: form.email,
+              houseNumber: form.houseNumber,
+              street: form.street,
+              postcode: form.postcode,
+            },
+            'Created via mobile repair add',
+          ) as any,
+        );
         customerId = newCustomer.id;
         // The customer stays filled in for the next repair; remember them so a
         // second repair reuses this record instead of creating a duplicate.
@@ -205,14 +230,11 @@ export default function MobileAddRepair() {
       setSuccessFlash(true);
       setTimeout(() => setSuccessFlash(false), 1800);
 
-      // Reset form, keep customer for quick repeat
-      setForm(f => ({
-        ...emptyForm,
-        customerSearch: f.customerSearch,
-        customerName: f.customerName,
-        phone: f.phone,
-        email: f.email,
-      }));
+      // Start the next job with a clean form: nothing carries over from the one just saved.
+      setForm({ ...emptyForm, dueDate: defaultDueDate() });
+      setSelectedCustomer(null);
+      setCustomerResults([]);
+      setShowDropdown(false);
       setPhotoFiles([]);
       setPhotoPreviews([]);
 
@@ -278,14 +300,14 @@ export default function MobileAddRepair() {
             {/* Search / Name */}
             <div className="px-4 py-3 relative">
               <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">
-                Search or Enter Name <span className="text-red-400">*</span>
+                Search Customer
               </label>
               <div className="flex items-center gap-2 mt-1.5">
                 <input
                   type="text"
                   value={form.customerSearch}
                   onChange={set('customerSearch')}
-                  onFocus={() => { fetchCustomers(); if (form.customerSearch.trim()) setShowDropdown(true); }}
+                  onFocus={() => { if (form.customerSearch.trim()) searchCustomers(form.customerSearch); }}
                   placeholder="Name, phone or email…"
                   className="flex-1 text-base text-gray-900 bg-transparent outline-none placeholder:text-gray-300"
                   autoComplete="off"
@@ -322,19 +344,59 @@ export default function MobileAddRepair() {
               )}
             </div>
 
-            {/* Phone */}
+            {/* New customer details (not needed once an existing customer is picked) */}
+            {!selectedCustomer && (
+              <>
             <div className="px-4 py-3">
-              <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Phone</label>
+              <label htmlFor="m-title" className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Title</label>
+              <select
+                id="m-title"
+                value={form.title}
+                onChange={set('title')}
+                className="mt-1.5 w-full text-base text-gray-900 bg-transparent outline-none"
+              >
+                <option value="">—</option>
+                {CUSTOMER_TITLES.map(title => (
+                  <option key={title} value={title}>{title}</option>
+                ))}
+              </select>
+            </div>
+            <div className="px-4 py-3">
+              <label htmlFor="m-firstName" className="text-xs font-semibold text-gray-500 uppercase tracking-wide">First name</label>
               <input
-                type="tel"
-                inputMode="tel"
-                value={form.phone}
-                onChange={set('phone')}
-                placeholder="e.g. 07911 123456"
+                id="m-firstName"
+                type="text"
+                value={form.firstName}
+                onChange={set('firstName')}
                 className="mt-1.5 w-full text-base text-gray-900 bg-transparent outline-none placeholder:text-gray-300"
+                autoComplete="off"
               />
             </div>
+            <div className="px-4 py-3">
+              <label htmlFor="m-surname" className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Surname</label>
+              <input
+                id="m-surname"
+                type="text"
+                value={form.surname}
+                onChange={set('surname')}
+                className="mt-1.5 w-full text-base text-gray-900 bg-transparent outline-none placeholder:text-gray-300"
+                autoComplete="off"
+              />
+            </div>
+              </>
+            )}
 
+            <div className="px-4 py-3">
+              <label htmlFor="m-phone" className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Mobile</label>
+              <input
+                id="m-phone"
+                type="tel" inputMode="tel" placeholder="e.g. 07911 123456"
+                value={form.phone}
+                onChange={set('phone')}
+                className="mt-1.5 w-full text-base text-gray-900 bg-transparent outline-none placeholder:text-gray-300"
+                autoComplete="off"
+              />
+            </div>
             {/* Email */}
             <div className="px-4 py-3">
               <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Email</label>
@@ -347,6 +409,55 @@ export default function MobileAddRepair() {
                 className="mt-1.5 w-full text-base text-gray-900 bg-transparent outline-none placeholder:text-gray-300"
               />
             </div>
+
+            {!selectedCustomer && (
+              <>
+            <div className="px-4 py-3">
+              <label htmlFor="m-landline" className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Landline</label>
+              <input
+                id="m-landline"
+                type="tel" inputMode="tel" placeholder="e.g. 0115 496 0000"
+                value={form.landline}
+                onChange={set('landline')}
+                className="mt-1.5 w-full text-base text-gray-900 bg-transparent outline-none placeholder:text-gray-300"
+                autoComplete="off"
+              />
+            </div>
+            <div className="px-4 py-3">
+              <label htmlFor="m-houseNumber" className="text-xs font-semibold text-gray-500 uppercase tracking-wide">House number</label>
+              <input
+                id="m-houseNumber"
+                type="text"
+                value={form.houseNumber}
+                onChange={set('houseNumber')}
+                className="mt-1.5 w-full text-base text-gray-900 bg-transparent outline-none placeholder:text-gray-300"
+                autoComplete="off"
+              />
+            </div>
+            <div className="px-4 py-3">
+              <label htmlFor="m-street" className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Street name</label>
+              <input
+                id="m-street"
+                type="text"
+                value={form.street}
+                onChange={set('street')}
+                className="mt-1.5 w-full text-base text-gray-900 bg-transparent outline-none placeholder:text-gray-300"
+                autoComplete="off"
+              />
+            </div>
+            <div className="px-4 py-3">
+              <label htmlFor="m-postcode" className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Postcode</label>
+              <input
+                id="m-postcode"
+                type="text"
+                value={form.postcode}
+                onChange={set('postcode')}
+                className="mt-1.5 w-full text-base text-gray-900 bg-transparent outline-none placeholder:text-gray-300"
+                autoComplete="off"
+              />
+            </div>
+              </>
+            )}
           </div>
         </section>
 

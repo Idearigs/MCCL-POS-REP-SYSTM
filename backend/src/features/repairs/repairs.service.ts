@@ -26,6 +26,17 @@ import {
   RepairStatsDto,
 } from './dto/repair.dto';
 import { PaginatedResponseDto } from '../../shared/dto/pagination.dto';
+import { phoneSearchDigits } from '../customers/customers.service';
+
+/** How long a repair is given by default. */
+export const DEFAULT_REPAIR_DAYS = 14;
+
+/** The due date for a repair booked in now: 14 days later. */
+export function defaultRepairDueDate(from: Date = new Date()): Date {
+  const due = new Date(from);
+  due.setDate(due.getDate() + DEFAULT_REPAIR_DAYS);
+  return due;
+}
 
 @Injectable()
 export class RepairsService {
@@ -100,9 +111,10 @@ export class RepairsService {
                 issueDescription: createRepairDto.problemDescription,
                 estimatedCost:
                   totalEstimatedCost || createRepairDto.estimatedCost || 0,
+                // Due 14 days after it is booked in, unless a date was chosen.
                 estimatedDueDate: createRepairDto.expectedCompletionDate
                   ? new Date(createRepairDto.expectedCompletionDate)
-                  : null,
+                  : defaultRepairDueDate(),
                 customerNotes: createRepairDto.customerInstructions,
                 internalNotes: combinedNotes,
                 isInsuranceClaim: Boolean(createRepairDto.insuranceValue),
@@ -195,12 +207,34 @@ export class RepairsService {
               { firstName: { contains: queryDto.search, mode: 'insensitive' } },
               { lastName: { contains: queryDto.search, mode: 'insensitive' } },
               { phone: { contains: queryDto.search, mode: 'insensitive' } },
+              {
+                landline: { contains: queryDto.search, mode: 'insensitive' },
+              },
               { email: { contains: queryDto.search, mode: 'insensitive' } },
             ],
           },
         },
         { rmaId: { contains: queryDto.search, mode: 'insensitive' } },
       ];
+
+      // A phone number finds the customer's repairs however it was saved or
+      // typed (spaces, +44, leading 0).
+      const phoneDigits = phoneSearchDigits(queryDto.search);
+      if (phoneDigits) {
+        const pattern = `%${phoneDigits}%`;
+        const matches = await this.prismaService.$queryRaw<{ id: string }[]>`
+          SELECT id FROM customers
+          WHERE "tenantId" = ${tenantId}
+            AND (
+              regexp_replace(phone, '\\D', '', 'g') LIKE ${pattern}
+              OR regexp_replace(coalesce(landline, ''), '\\D', '', 'g') LIKE ${pattern}
+            )
+          LIMIT 500
+        `;
+        if (matches.length > 0) {
+          where.OR.push({ customerId: { in: matches.map((m) => m.id) } });
+        }
+      }
     }
 
     const [data, total] = await Promise.all([

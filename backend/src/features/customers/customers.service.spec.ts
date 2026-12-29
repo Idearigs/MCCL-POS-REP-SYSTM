@@ -1,5 +1,9 @@
 import { NotFoundException } from '@nestjs/common';
-import { CustomersService } from './customers.service';
+import {
+  CustomersService,
+  customerSearchWhere,
+  phoneSearchDigits,
+} from './customers.service';
 import { CustomersRepository } from './customers.repository';
 import { CacheService } from '../../core/cache/cache.service';
 import type {
@@ -36,6 +40,7 @@ const mockCustomer = {
 
 const mockCustomersRepository = {
   findMany: jest.fn(),
+  findIdsByPhoneDigits: jest.fn(),
   findFirst: jest.fn(),
   findUnique: jest.fn(),
   create: jest.fn(),
@@ -112,7 +117,78 @@ describe('CustomersService', () => {
       );
 
       const findManyCall = mockCustomersRepository.findMany.mock.calls[0][0];
-      expect(findManyCall.where.OR).toBeDefined();
+      expect(findManyCall.where.AND).toHaveLength(1);
+    });
+  });
+
+  describe('phone number search', () => {
+    it('reduces a number to the same digits however it is typed', () => {
+      expect(phoneSearchDigits('07700 900123')).toBe('7700900123');
+      expect(phoneSearchDigits('07700900123')).toBe('7700900123');
+      expect(phoneSearchDigits('+44 (0)7700 900-123')).toBe('7700900123');
+      expect(phoneSearchDigits('+44 7700 900123')).toBe('7700900123');
+      expect(phoneSearchDigits('0115 496')).toBe('115496');
+    });
+
+    it('is not used for names, or for one or two digits', () => {
+      expect(phoneSearchDigits('grace hill')).toBeNull();
+      expect(phoneSearchDigits('12')).toBeNull();
+      expect(phoneSearchDigits('')).toBeNull();
+    });
+
+    it('looks customers up by digits and lists only those', async () => {
+      mockCustomersRepository.findIdsByPhoneDigits.mockResolvedValue([
+        'cust-7',
+      ]);
+      mockCustomersRepository.findMany.mockResolvedValue([]);
+      mockCustomersRepository.count.mockResolvedValue(0);
+
+      await service.findAll(
+        { search: '07700900123' } as CustomerQueryDto,
+        'tenant-001',
+      );
+
+      expect(mockCustomersRepository.findIdsByPhoneDigits).toHaveBeenCalledWith(
+        'tenant-001',
+        '7700900123',
+      );
+      const where = mockCustomersRepository.findMany.mock.calls.at(-1)[0].where;
+      expect(where.id).toEqual({ in: ['cust-7'] });
+      expect(where.tenantId).toBe('tenant-001');
+    });
+  });
+
+  describe('customerSearchWhere()', () => {
+    const fieldsOf = (group: any): string[] =>
+      group.OR.map((cond: any) => Object.keys(cond)[0]);
+
+    it('matches a first name and surname typed together', () => {
+      const where: any = customerSearchWhere('  grace   hill ');
+      // Both words must match, each against the name or any other detail.
+      expect(where.AND).toHaveLength(2);
+      expect(where.AND[0].OR[0]).toEqual({
+        firstName: { contains: 'grace', mode: 'insensitive' },
+      });
+      expect(where.AND[1].OR[1]).toEqual({
+        lastName: { contains: 'hill', mode: 'insensitive' },
+      });
+      expect(fieldsOf(where.AND[0])).toEqual([
+        'firstName',
+        'lastName',
+        'email',
+        'phone',
+        'landline',
+        'postalCode',
+      ]);
+    });
+
+    it('leaves phone numbers to the digit search', () => {
+      expect(customerSearchWhere('07700 900123')).toEqual({});
+    });
+
+    it('adds nothing when the search is empty', () => {
+      expect(customerSearchWhere('   ')).toEqual({});
+      expect(customerSearchWhere(undefined)).toEqual({});
     });
   });
 
@@ -169,6 +245,68 @@ describe('CustomersService', () => {
 
       expect(result).toHaveProperty('firstName', 'Bob');
       expect(mockCustomersRepository.create).toHaveBeenCalled();
+    });
+
+    it('saves the title, landline and house number, and returns them', async () => {
+      mockCustomersRepository.findFirst.mockResolvedValue(null);
+      mockCustomersRepository.create.mockImplementation(({ data }: any) =>
+        Promise.resolve({ ...mockCustomer, ...data }),
+      );
+
+      const result = await service.create(
+        {
+          ...createDto,
+          title: 'Mrs',
+          landline: '0115 496 0000',
+          houseNumber: '12',
+          address: 'High Road',
+          postalCode: 'NG9 2JQ',
+        } as CreateCustomerDto,
+        'tenant-001',
+      );
+
+      expect(result).toMatchObject({
+        title: 'Mrs',
+        landline: '0115 496 0000',
+        houseNumber: '12',
+        address: 'High Road',
+        postalCode: 'NG9 2JQ',
+      });
+    });
+
+    it('accepts a customer with only a landline, storing an empty mobile', async () => {
+      mockCustomersRepository.findFirst.mockResolvedValue(null);
+      mockCustomersRepository.create.mockImplementation(({ data }: any) =>
+        Promise.resolve({ ...mockCustomer, ...data }),
+      );
+
+      await service.create(
+        {
+          firstName: 'Ann',
+          lastName: 'Lee',
+          landline: '0115 496 0000',
+          dataProcessingConsent: true,
+        } as CreateCustomerDto,
+        'tenant-001',
+      );
+
+      const data = mockCustomersRepository.create.mock.calls.at(-1)[0].data;
+      expect(data.phone).toBe('');
+      expect(data.landline).toBe('0115 496 0000');
+    });
+
+    it('refuses a customer with no mobile, landline or email', async () => {
+      mockCustomersRepository.findFirst.mockResolvedValue(null);
+      await expect(
+        service.create(
+          {
+            firstName: 'Ann',
+            lastName: 'Lee',
+            dataProcessingConsent: true,
+          } as CreateCustomerDto,
+          'tenant-001',
+        ),
+      ).rejects.toThrow(/mobile number, a landline or an email/);
     });
   });
 

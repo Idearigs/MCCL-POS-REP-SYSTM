@@ -49,6 +49,7 @@ import { customerService, Customer } from '@/services/customerService';
 import { useRepairTags } from '@/contexts/RepairTagsContext';
 import RepairTagBadge from './RepairTagBadge';
 import RepairTextCard from './RepairTextCard';
+import RepairCustomerCard from './RepairCustomerCard';
 
 interface RepairDetailModalProps {
   repair: any;
@@ -566,38 +567,15 @@ const RepairDetailModal: React.FC<RepairDetailModalProps> = ({
           <TabsContent value="overview" className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Customer Information */}
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2">
-                    <User size={16} />
-                    Customer Details
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2">
-                  <p className="font-medium">
-                    {loadingCustomer ? 'Loading...' : 
-                     customerData ? `${customerData.firstName || ''} ${customerData.lastName || ''}`.trim() || customerData.name || repair.customerName :
-                     repair.customerName}
-                  </p>
-                  {customerData?.phone && (
-                    <div className="flex items-center gap-2 text-sm text-gray-600">
-                      <Phone size={14} />
-                      {customerData.phone}
-                    </div>
-                  )}
-                  {customerData?.email && (
-                    <div className="flex items-center gap-2 text-sm text-gray-600">
-                      <Mail size={14} />
-                      {customerData.email}
-                    </div>
-                  )}
-                  {!loadingCustomer && !customerData?.phone && (
-                    <div className="text-xs text-amber-600">
-                      No phone number available
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
+              <RepairCustomerCard
+                customer={customerData as any}
+                loading={loadingCustomer}
+                fallbackName={repair.customerName}
+                onSaved={(saved) => {
+                  setCustomerData(saved as any);
+                  if (onUpdate) onUpdate(currentRepair.id, null);
+                }}
+              />
 
               {/* Repair Information */}
               <Card>

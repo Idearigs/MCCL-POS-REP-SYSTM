@@ -91,6 +91,9 @@ model customers {
   customerGroup         CustomerGroup? @default(RETAIL)
   lastPurchaseDate      DateTime?
   outstandingBalance    Decimal        @default(0)
+  title                 String? // Mr, Mrs, Miss, Ms, Dr
+  landline              String? // `phone` is the mobile number
+  houseNumber           String? // `address` is the street name
   tenants               tenants        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   documents             documents[]
   repairs               repairs[]
@@ -2160,4 +2163,48 @@ model sms_messages {
   @@index([tenantId, repairId])
   @@index([tenantId, phone, sentAt])
   @@map("sms_messages")
+}
+
+// ─── Instalment payments ────────────────────────────────────────────────────
+// A customer buying an item by instalments, and every payment they make.
+
+model instalment_plans {
+  id              String   @id
+  tenantId        String
+  customerId      String
+  reference       String // the shop's reference number for the purchase
+  itemDescription String
+  totalPrice      Decimal  @db.Decimal(12, 2)
+  deposit         Decimal  @default(0) @db.Decimal(12, 2)
+  depositMethod   String? // CASH | CARD
+  agreedPlan      String // the agreed payment plan, in the shop's words
+  notes           String?
+  startDate       DateTime @default(now())
+  createdBy       String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime
+
+  payments instalment_payments[]
+
+  @@unique([tenantId, reference])
+  @@index([tenantId, createdAt])
+  @@index([tenantId, customerId])
+  @@map("instalment_plans")
+}
+
+model instalment_payments {
+  id         String   @id
+  planId     String
+  tenantId   String
+  paidAt     DateTime
+  amount     Decimal  @db.Decimal(12, 2)
+  method     String // CASH | CARD
+  note       String?
+  recordedBy String
+  createdAt  DateTime @default(now())
+
+  plan instalment_plans @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@index([planId, paidAt])
+  @@map("instalment_payments")
 }
