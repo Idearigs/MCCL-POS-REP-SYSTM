@@ -4356,10 +4356,13 @@ const TileBasedPOS: React.FC<TileBasedPOSProps> = ({ onClose }) => {
 
       {/* New Repair Job Dialog */}
       <Dialog open={showNewRepairDialog} onOpenChange={setShowNewRepairDialog}>
-        <NewRepairJobForm
-          onSubmit={handleNewRepairSubmit}
-          onCancel={() => setShowNewRepairDialog(false)}
-        />
+        {/* Mounted only while open, so every new job starts with an empty form. */}
+        {showNewRepairDialog && (
+          <NewRepairJobForm
+            onSubmit={handleNewRepairSubmit}
+            onCancel={() => setShowNewRepairDialog(false)}
+          />
+        )}
       </Dialog>
 
       {/* Customer Dialog — single popup with search */}

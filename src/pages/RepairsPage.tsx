@@ -629,13 +629,16 @@ const RepairsPage: React.FC = () => {
         />
 
         <Dialog open={isNewJobDialogOpen} onOpenChange={setIsNewJobDialogOpen}>
-          <NewRepairJobForm 
-            onSubmit={handleFormSubmit}
-            onCancel={() => setIsNewJobDialogOpen(false)}
-            onCreateCustomer={() => {
-              toast.info('Customer creation form activated - fill in the details below');
-            }}
-          />
+          {/* Mounted only while open, so every new job starts with an empty form. */}
+          {isNewJobDialogOpen && (
+            <NewRepairJobForm 
+              onSubmit={handleFormSubmit}
+              onCancel={() => setIsNewJobDialogOpen(false)}
+              onCreateCustomer={() => {
+                toast.info('Customer creation form activated - fill in the details below');
+              }}
+            />
+          )}
         </Dialog>
 
         <AlertDialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>

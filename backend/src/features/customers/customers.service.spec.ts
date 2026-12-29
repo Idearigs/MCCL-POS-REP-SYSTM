@@ -1,5 +1,5 @@
 import { NotFoundException } from '@nestjs/common';
-import { CustomersService } from './customers.service';
+import { CustomersService, customerSearchWhere } from './customers.service';
 import { CustomersRepository } from './customers.repository';
 import { CacheService } from '../../core/cache/cache.service';
 import type {
@@ -112,7 +112,50 @@ describe('CustomersService', () => {
       );
 
       const findManyCall = mockCustomersRepository.findMany.mock.calls[0][0];
-      expect(findManyCall.where.OR).toBeDefined();
+      expect(findManyCall.where.AND).toHaveLength(1);
+    });
+  });
+
+  describe('customerSearchWhere()', () => {
+    const fieldsOf = (group: any): string[] =>
+      group.OR.map((cond: any) => Object.keys(cond)[0]);
+
+    it('matches a first name and surname typed together', () => {
+      const where: any = customerSearchWhere('  grace   hill ');
+      // Both words must match, each against the name or any other detail.
+      expect(where.AND).toHaveLength(2);
+      expect(where.AND[0].OR[0]).toEqual({
+        firstName: { contains: 'grace', mode: 'insensitive' },
+      });
+      expect(where.AND[1].OR[1]).toEqual({
+        lastName: { contains: 'hill', mode: 'insensitive' },
+      });
+      expect(fieldsOf(where.AND[0])).toEqual([
+        'firstName',
+        'lastName',
+        'email',
+        'phone',
+        'landline',
+        'postalCode',
+      ]);
+    });
+
+    it('finds a phone number however it is typed', () => {
+      const typed: any = customerSearchWhere('07700 900123');
+      expect(typed.OR).toContainEqual({ phone: { contains: '07700900123' } });
+      expect(typed.OR).toContainEqual({
+        landline: { contains: '07700900123' },
+      });
+
+      const international: any = customerSearchWhere('+44 7700 900123');
+      expect(international.OR).toContainEqual({
+        phone: { contains: '07700900123' },
+      });
+    });
+
+    it('adds nothing when the search is empty', () => {
+      expect(customerSearchWhere('   ')).toEqual({});
+      expect(customerSearchWhere(undefined)).toEqual({});
     });
   });
 
