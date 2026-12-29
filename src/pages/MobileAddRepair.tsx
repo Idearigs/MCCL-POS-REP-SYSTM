@@ -230,15 +230,11 @@ export default function MobileAddRepair() {
       setSuccessFlash(true);
       setTimeout(() => setSuccessFlash(false), 1800);
 
-      // Reset form, keep customer for quick repeat
-      setForm(f => ({
-        ...emptyForm,
-        dueDate: defaultDueDate(),
-        customerSearch: f.customerSearch || `${firstName} ${surname}`.trim(),
-        customerName: f.customerName || `${firstName} ${surname}`.trim(),
-        phone: f.phone,
-        email: f.email,
-      }));
+      // Start the next job with a clean form: nothing carries over from the one just saved.
+      setForm({ ...emptyForm, dueDate: defaultDueDate() });
+      setSelectedCustomer(null);
+      setCustomerResults([]);
+      setShowDropdown(false);
       setPhotoFiles([]);
       setPhotoPreviews([]);
 
